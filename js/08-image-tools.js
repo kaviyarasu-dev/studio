@@ -151,6 +151,7 @@ function loadHistoryIntoComposer(h) {
     $('endPromptWrap').hidden = state.mode !== 'scene';
   }
   renderActiveModelCard();
+  renderImageSubjects();
   renderModelOptions(known ? (h.options || {}) : null);
   $('prompt').value = h.prompt || '';
   $('endPrompt').value = h.endPrompt || '';
@@ -410,7 +411,8 @@ async function openLayerInspector(h) {
     const src = (await getBlobObjectUrl(o.blobId)) || o.url;
     layerState.layers.push({
       idx: i,
-      name: i === 0 ? 'Layer 1 (Base / BG)' : `Layer ${i + 1}`,
+      name: o.layer?.name || (i === 0 ? 'Layer 1 (Base / BG)' : `Layer ${i + 1}`),
+      box: o.layer?.box || null,   // [x1, y1, x2, y2] as parts of the base image; null = covers it all
       src,
       outObj: o,
       visible: true,
@@ -428,13 +430,18 @@ function renderLayerInspector() {
   if (layerState.layers.length) {
     const sizer = document.createElement('img');
     sizer.className = 'base-sizer';
-    sizer.src = layerState.layers[0].src;
+    // the base image gives the canvas its shape, wherever it sits in the order
+    sizer.src = (layerState.layers.find(l => l.idx === 0) || layerState.layers[0]).src;
     stack.append(sizer);
   }
   for (const l of layerState.layers) {
     const im = document.createElement('img');
     im.className = 'stack-item';
     im.src = l.src;
+    if (l.box) {
+      const [x1, y1, x2, y2] = l.box;
+      Object.assign(im.style, { inset: 'auto', left: `${x1 * 100}%`, top: `${y1 * 100}%`, width: `${(x2 - x1) * 100}%`, height: `${(y2 - y1) * 100}%`, objectFit: 'fill' });
+    }
     im.style.display = l.visible ? 'block' : 'none';
     im.style.opacity = String(l.opacity);
     stack.append(im);
@@ -513,15 +520,20 @@ function bindLayerInspectorEvents() {
       for (const l of visible) {
         const blob = await resolveOutputBlob(l.outObj);
         if (!blob) throw new Error('One or more layers could not be read as a local Blob (CORS).');
-        bitmaps.push({ bmp: await createImageBitmap(blob), opacity: l.opacity });
+        bitmaps.push({ bmp: await createImageBitmap(blob), opacity: l.opacity, box: l.box });
       }
-      const w = bitmaps[0].bmp.width, h = bitmaps[0].bmp.height;
+      // the picture is as big as the base image, even when the base is hidden
+      const baseBlob = await resolveOutputBlob(layerState.histEntry.outputs[0]);
+      const base = baseBlob ? await createImageBitmap(baseBlob) : bitmaps[0].bmp;
+      const w = base.width, h = base.height;
+      if (baseBlob) base.close();
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
       const ctx = c.getContext('2d');
       for (const item of bitmaps) {
         ctx.globalAlpha = item.opacity;
-        ctx.drawImage(item.bmp, 0, 0, w, h);
+        const [x1, y1, x2, y2] = item.box || [0, 0, 1, 1];
+        ctx.drawImage(item.bmp, x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h);
         item.bmp.close();
       }
       c.toBlob(blob => {

@@ -30,9 +30,11 @@ async function downloadSingleVidOutput(h, o, idx) {
   const stamp = new Date(h.createdAt || Date.now()).toISOString().replace(/[:T]/g, '-').slice(0, 16);
   const slug = (h.modelKey || 'vid').replace(/[^a-z0-9_-]/gi, '');
   if (blob) {
-    const fallback = (o.mediaType || h.outputType) === 'audio' ? 'wav' : 'mp4';
+    const media = o.mediaType || h.outputType;
+    const fallback = media === 'audio' ? 'wav' : media === 'image' ? 'jpg' : 'mp4';
     const ext = inferExt(blob.type, o.url) || fallback;
-    triggerDownloadBlob(blob, `${slug}-${stamp}-${idx + 1}.${ext}`);
+    const what = o.role === 'lastFrame' ? 'last-frame' : o.label || idx + 1;
+    triggerDownloadBlob(blob, `${slug}-${stamp}-${what}.${ext}`);
   } else if (o.url) {
     window.open(o.url, '_blank', 'noopener');
     toast('Opened media in new tab (CORS prevented direct download).', 'warn');
@@ -48,6 +50,32 @@ async function playVideo(poster, o) {
   video.playsInline = true;
   video.src = src;
   poster.replaceWith(video);
+}
+
+// what Seed Audio calls the tracks it splits
+const TRACK_NAMES = { speaker: 'Speech / vocals', sfx: 'Sound effects', bgm: 'Music' };
+const trackTitle = (o, idx, total) => TRACK_NAMES[o.label] || o.label || `Audio Output ${total > 1 ? '#' + (idx + 1) : ''}`;
+
+// the extra last-frame image some models return, with a button to continue from it
+function lastFrameTile(h, o, idx) {
+  const tile = document.createElement('div');
+  tile.className = 'vid-media-tile';
+  tile.innerHTML = `
+    <img class="vid-still" alt="Last frame">
+    <div class="row-between" style="padding:5px 8px;background:var(--surface)">
+      <span class="muted mono" style="font-size:10.5px">Last frame</span>
+      <div class="row" style="gap:4px">
+        <button type="button" class="btn-soft btn-xs use-frame-btn">Use as First Frame</button>
+        ${!o.cached ? '<button type="button" class="btn-xs cache-btn">Cache</button>' : ''}
+        <button type="button" class="btn-xs dl-btn" title="Download">↓</button>
+      </div>
+    </div>`;
+  lazyImage(tile.querySelector('img'), o.blobId, o.url);
+  tile.querySelector('.use-frame-btn').onclick = () => sendImageToVideoSlot({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: 'last-frame.jpg' }, 'firstFrame');
+  tile.querySelector('.dl-btn').onclick = () => downloadSingleVidOutput(h, o, idx);
+  const cacheBtn = tile.querySelector('.cache-btn');
+  if (cacheBtn) cacheBtn.onclick = () => manualCacheOutput(h, idx);
+  return tile;
 }
 
 function buildVidCard(h) {
@@ -85,13 +113,17 @@ function buildVidCard(h) {
   const outs = h.outputs || [];
   for (let idx = 0; idx < outs.length; idx++) {
     const o = outs[idx];
+    if (o.mediaType === 'image') {
+      mediaBox.append(lastFrameTile(h, o, idx));
+      continue;
+    }
     const isAudio = (o.mediaType || h.outputType) === 'audio';
     const tile = document.createElement('div');
     if (isAudio) {
       tile.className = 'vid-audio-tile';
       tile.innerHTML = `
         <div class="row-between">
-          <span style="font-size:12px;font-weight:600">🔊 Audio Output ${outs.length > 1 ? '#' + (idx + 1) : ''}</span>
+          <span style="font-size:12px;font-weight:600">🔊 ${esc(trackTitle(o, idx, outs.length))}</span>
           <div class="row" style="gap:4px">
             <button type="button" class="btn-xs inspect-btn">Inspect</button>
             <button type="button" class="btn-xs dl-btn">↓</button>
@@ -178,6 +210,12 @@ function chainTarget(h, key) {
 function loadVidHistoryIntoComposer(h) {
   if (h.category && VIDEO_CATEGORIES.some(c => c.id === h.category)) vidState.category = h.category;
   const known = VIDEO_MODELS.some(m => m.key === h.modelKey);
+  if (known && h.omni) {
+    const gone = ['voices', 'characters'].flatMap(kind => h.omni[kind].filter(id => !omniList(kind).some(x => x.id === id)));
+    if (gone.length) toast(`${gone.length} Gemini voice/character used then is not saved on this device any more.`, 'warn', 7000);
+    vidState.omniByModel[h.modelKey] = { voices: [...h.omni.voices], characters: [...h.omni.characters] };
+  }
+  if (h.options?.kling_elements) toast('This older video used "Elements JSON". Add the elements again in the Elements panel.', 'warn', 7000);
   if (known) selectVidModel(h.modelKey, h.options || {});
   $('vidPrompt').value = h.prompt || '';
   $('vidExtra').value = h.extraJson || '';
@@ -202,6 +240,7 @@ async function openVidLightbox(histEntry, outputIdx = 0) {
   let targetIdx = 0;
   for (const h of filtered) {
     for (let i = 0; i < (h.outputs || []).length; i++) {
+      if (h.outputs[i].mediaType === 'image') continue;   // last frames are shown on the card only
       if (h.id === histEntry.id && i === outputIdx) targetIdx = flat.length;
       flat.push({ histEntry: h, outputObj: h.outputs[i], outputIdx: i });
     }
@@ -281,7 +320,7 @@ async function renderVidLightboxItem() {
     vidEl.hidden = true;
     audWrap.hidden = false;
     $('vlbFrameBar').hidden = true;
-    $('vlbAudioTitle').textContent = `${h.modelName} · Audio Output`;
+    $('vlbAudioTitle').textContent = `${h.modelName} · ${TRACK_NAMES[o.label] || o.label || 'Audio Output'}`;
     audEl.src = src;
     audEl.onloadedmetadata = () => {
       if (isFinite(audEl.duration)) {
@@ -348,8 +387,10 @@ async function renderVidLightboxItem() {
     || VIDEO_MODELS.find(x => x.key === 'topaz_video_upscale');
 
   $('vlbChainsWrap').hidden = isAudio;
-  $('vlbChainExtendLabel').textContent = extModel
-    ? `⏩ Extend via ${extModel.name}`
+  // Muse continues from the whole previous clip
+  const continues = srcModel?.slots.some(s => s.id === 'prevVideo');
+  $('vlbChainExtendLabel').textContent = extModel ? `⏩ Extend via ${extModel.name}`
+    : continues ? `⏩ Continue this shot (${srcModel.name})`
     : `⏩ Continue (Capture Last Frame → First Frame)`;
   $('vlbChainUpscaleLabel').textContent = `✨ Upscale via ${upModel.name}`;
 
@@ -381,6 +422,11 @@ async function renderVidLightboxItem() {
     if (extModel) {
       openWithTask(extModel);
       toast(`Loaded Task ID into ${extModel.name}. Describe what happens next!`, 'ok');
+      return;
+    }
+    if (continues) {
+      await loadVideoIntoTargetModel(srcModel.key, 'prevVideo');
+      toast('Describe only what happens next.', 'ok', 5000);
       return;
     }
     const cap = await captureFrameFromVideo('last');

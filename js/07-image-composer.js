@@ -10,6 +10,7 @@ function selectModel(modelKey, presetOptions = null) {
   if (!m.categories.includes(state.category)) state.category = m.categories[0];
   if (m.categories.includes('upscale') || m.categories.includes('layers')) setVariationCount(1);
   renderActiveModelCard();
+  renderImageSubjects();
   renderModelOptions(presetOptions);
   renderRefs();
   if (state.mode === 'character') renderCharManagePanel();
@@ -20,6 +21,19 @@ function selectModel(modelKey, presetOptions = null) {
 // the choices made for one model; they never carry over to another model
 function chosenOf(key = getModel().key) {
   return (state.chosenByModel[key] ||= {});
+}
+
+const imageSubjects = (m = getModel()) => m.subjects ? (state.subjectsByModel[m.key] ||= []) : [];
+
+function renderImageSubjects() {
+  const m = getModel();
+  renderSubjectsPanel($('imgSubjects'), {
+    cfg: m.subjects, voicesCfg: null, list: imageSubjects(m), voices: [],
+    changed: redraw => {
+      if (redraw) renderImageSubjects();
+      validateLive();
+    }
+  });
 }
 
 function clearImageOverrides() {
@@ -221,7 +235,7 @@ function validateLive() {
     ? 'Prompt (not used by this model)'
     : (m.promptLabel || (m.promptRequired === false ? 'Prompt (optional)' : (state.mode === 'scene' ? 'Start Frame Prompt' : 'Prompt')));
 
-  const warns = imageWarnings(m, { chosen: chosenOf(), prompt: noPrompt ? '' : $('prompt').value.trim(), refTotal, customId });
+  const warns = imageWarnings(m, { chosen: chosenOf(), prompt: noPrompt ? '' : $('prompt').value.trim(), refTotal, customId, subjects: imageSubjects(m) });
   $('modelWarn').textContent = warns.join(' · ');
   $('modelWarnBox').hidden = warns.length === 0;
   updateLimitsUI();
@@ -415,7 +429,8 @@ function buildTaskPayload(promptText, remoteUrls) {
     urls: remoteUrls,
     extra: readExtra('extra'),
     customId: $('customId').value.trim(),
-    customRefField: $('customRefField').value.trim()
+    customRefField: $('customRefField').value.trim(),
+    subjects: subjectPlaceholders(imageSubjects())
   });
 }
 
@@ -429,7 +444,7 @@ async function checkFiles(items, types, maxMB, label, modelName) {
 
 async function saveImageResult(job, results) {
   const outputs = [];
-  for (const r of results) outputs.push({ ...(await cacheGeneratedOutput(r.url, job.entry.modelKey)), taskId: r.taskId });
+  for (const r of results) outputs.push({ ...(await cacheGeneratedOutput(r.url, job.entry.modelKey)), taskId: r.taskId, ...(r.layer && { layer: r.layer }) });
   const entry = { id: job.id.replace(/^job/, 'hist'), createdAt: job.createdAt, ...job.entry, outputs };
 
   if (job.startHistId) {
@@ -459,6 +474,32 @@ async function saveImageResult(job, results) {
   await renderHistory();
   await updateStorageStats();
   return entry;
+}
+
+// What some models say about their files besides the links: where each layer sits (Seedream),
+// what each audio track holds (Seed Audio separation), and the extra last-frame image (HappyWan).
+function resultDetails(data) {
+  const byUrl = {}, extra = [];
+  let parsed = data?.resultJson;
+  if (typeof parsed === 'string') {
+    try { parsed = JSON.parse(parsed); } catch { parsed = null; }
+  }
+  const layers = parsed?.resultObject?.layers_data;
+  if (Array.isArray(layers)) {
+    const urls = extractResultUrls(data);
+    layers.forEach((l, i) => {
+      if (typeof l === 'string') {
+        if (urls[i]) byUrl[urls[i]] = { label: l };   // track names come in the same order as the files
+      } else if (l?.url) {
+        const box = l.bounding_box?.normalized;   // [x1, y1, x2, y2] on a 0–1000 grid
+        byUrl[l.url] = { layer: { z: l.z_index ?? i, name: l.name || '', box: box?.length === 4 ? box.map(v => v / 1000) : null } };
+      }
+    });
+  }
+  const last = [parsed?.lastFrameUrl, parsed?.resultObject?.lastFrameUrl, parsed?.data?.lastFrameUrl, data?.lastFrameUrl]
+    .flat().find(u => typeof u === 'string' && u.startsWith('http'));
+  if (last) extra.push({ url: last, role: 'lastFrame' });
+  return { byUrl, extra };
 }
 
 function extractResultUrls(data) {
@@ -511,9 +552,14 @@ async function runGenerationGroup(promptText, refObjs, plan, count = 1) {
       $('jobStatusText').textContent = `Preparing reference ${i + 1} / ${refObjs.length}…`;
       remoteUrls.push(await ensureFreshRemoteUrl(refObjs[i].ref, refObjs[i].onPersist));
     }
+    if (plan.subjects?.length) {
+      $('jobStatusText').textContent = 'Preparing elements…';
+      if (!plan.customId) await checkSubjectFiles(m.subjects, plan.subjects, m.name);
+    }
+    const subjects = await subjectUrls(plan.subjects || []);
     if (state.pollingAbort) throw new Error('Stopped before the task was created.');
 
-    const payload = buildImageRequest(m, { ...plan, prompt: promptText, urls: remoteUrls });
+    const payload = buildImageRequest(m, { ...plan, prompt: promptText, urls: remoteUrls, subjects });
     $('jobStatusText').textContent = count > 1
       ? `Launching ${count} parallel variations on ${payload.model}…`
       : `Creating task on ${payload.model}…`;

@@ -20,6 +20,7 @@ const state = {
   category: 'generate',
   modelKey: 'nb3',
   chosenByModel: {},
+  subjectsByModel: {},   // elements (@name) per model
   mode: 'simple',
   activeCharId: '',
   selectedSceneChars: new Set(),

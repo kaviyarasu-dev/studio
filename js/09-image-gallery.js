@@ -232,6 +232,7 @@ async function exportBackup() {
     characters: state.chars,
     history: state.hist,
     video_history: vidState.hist,
+    omni: { voices: omniList('voices'), characters: omniList('characters') },
     blobs: blobMap
   };
   const file = new Blob([JSON.stringify(payload)], { type: 'application/json' });
@@ -252,6 +253,11 @@ async function importBackup(file) {
       const rec = { id, mime: blob.type, mediaType: mediaOf({ mime: blob.type }), size: blob.size, createdAt: Date.now() };
       await storeBlobRecord(rec, blob, { label: made.get(id) || '', made: made.has(id) });
     }
+  }
+  for (const kind of ['voices', 'characters']) {
+    const have = omniList(kind);
+    const add = (data.omni?.[kind] || []).filter(x => x?.id && x.name && !have.some(y => y.id === x.id));
+    if (add.length) saveOmniList(kind, [...have, ...add]);
   }
   for (const c of data.characters) await dbPut('characters', c);
   for (const h of (data.history || [])) await dbPut('history', h);

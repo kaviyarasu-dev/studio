@@ -53,16 +53,20 @@ async function waitForTask(taskId, shouldStop, onTick) {
       continue;
     }
     const st = String(d.state || '').toLowerCase();
-    if (st === 'success') {
-      const urls = extractResultUrls(d);
-      if (!urls.length) throw new Error(`Task ${taskId} succeeded but no file link was found in the answer.`);
-      return urls;
-    }
+    if (st === 'success') return d;
     if (st === 'fail' || st === 'failed') {
       throw Object.assign(new Error(d.failMsg || d.error || 'Generation failed on Kie.ai.'), { final: true });
     }
     onTick?.(d.state || 'working');
   }
+}
+
+// the files a finished task made, each with what the model says about it
+function taskFiles(record, taskId) {
+  const { byUrl, extra } = resultDetails(record);
+  const urls = extractResultUrls(record).filter(u => !extra.some(x => x.url === u));
+  if (!urls.length) throw new Error(`Task ${taskId} succeeded but no file link was found in the answer.`);
+  return [...urls.map(url => ({ url, taskId, ...byUrl[url] })), ...extra.map(x => ({ ...x, taskId }))];
 }
 
 /* Runs a job to the end: creates the tasks (when `body` is given), waits, saves the files and
@@ -94,10 +98,10 @@ async function runJob(job, { body = null, count = 1, onTick = () => {}, foregrou
 
       let done = 0;
       const settled = await Promise.allSettled(job.taskIds.map(async taskId => {
-        const urls = await waitForTask(taskId, () => ctl.stop, state => onTick(state, done));
+        const record = await waitForTask(taskId, () => ctl.stop, state => onTick(state, done));
         done++;
         onTick('done', done);
-        return urls.map(url => ({ url, taskId }));
+        return taskFiles(record, taskId);
       }));
 
       const results = [...job.ready];
@@ -263,11 +267,14 @@ function optionField(opt, attr, set) {
       </div>
       <input type="text" data-${attr}="negative_prompt" placeholder="${esc(opt.placeholder || '')}">`;
     attachEnhanceControls(wrap.querySelector('input'), wrap.querySelector('.neg-ai-btn'), wrap.querySelector('.neg-undo-btn'), 'negative');
+  } else if (opt.multiline) {
+    wrap.className = 'field span-2';
+    wrap.innerHTML = `<label>${esc(opt.label)}</label><textarea rows="4" data-${attr}="${opt.k}" placeholder="${esc(opt.placeholder || '')}"></textarea>`;
   } else {
     wrap.className = 'field span-2';
     wrap.innerHTML = `<label>${esc(opt.label)}</label><input type="text" data-${attr}="${opt.k}" placeholder="${esc(opt.placeholder || '')}">`;
   }
-  const input = wrap.querySelector('input');
+  const input = wrap.querySelector('input, textarea');
   input.oninput = () => set(input.value);
   return wrap;
 }
@@ -278,7 +285,7 @@ function paintOptions(container, view) {
     const wrap = container.querySelector(`[data-opt="${opt.k}"]`);
     if (!wrap) continue;
     wrap.hidden = !on;
-    const el = wrap.querySelector('input, select');
+    const el = wrap.querySelector('input, select, textarea');
     if (opt.type === 'checkbox') el.checked = value;
     else if (opt.type === 'select') {
       const signature = values.join('|');

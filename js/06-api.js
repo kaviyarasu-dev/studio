@@ -190,6 +190,8 @@ async function uploadUrlToKie(fileUrl, fileName = 'remote-file', uploadPath = 's
 // Kie.ai temporary uploaded files expire after ~24h; re-upload from local IndexedDB after 20h
 const REF_TTL_MS = 20 * 60 * 60 * 1000;
 async function ensureFreshRemoteUrl(refObj, onPersist) {
+  // a link with no saved copy behind it that Kie has already deleted
+  if (!refObj.blobId && refObj.expiresAt && Date.now() > refObj.expiresAt) throw new Error('These speaker masks have expired. Press "Detect speakers" again.');
   const fresh = refObj.remoteUrl && refObj.uploadedAt && (Date.now() - refObj.uploadedAt < REF_TTL_MS);
   if (fresh) return refObj.remoteUrl;
   if (refObj.blobId) {
@@ -208,7 +210,8 @@ async function ensureFreshRemoteUrl(refObj, onPersist) {
   throw new Error(rec?.path ? `The file ${rec.path} is not in the save folder any more.` : 'Reference image has neither a local Blob nor a valid URL.');
 }
 
-async function cacheGeneratedOutput(origUrl, label) {
+// the file behind a Kie result link, or null when the browser is not allowed to read it
+async function downloadKieFile(origUrl) {
   let fetchUrl = origUrl;
   try {
     const dl = await api('https://api.kie.ai/api/v1/common/download-url', { url: origUrl });
@@ -221,12 +224,15 @@ async function cacheGeneratedOutput(origUrl, label) {
       const r = await fetch(target);
       if (!r.ok) continue;
       const blob = await r.blob();
-      if (blob && blob.size > 0) {
-        const blobId = await saveBlob(blob, '', { label, made: true });
-        return { url: origUrl, blobId, cached: true };
-      }
+      if (blob && blob.size > 0) return blob;
     } catch {}
   }
-  return { url: origUrl, blobId: null, cached: false };
+  return null;
+}
+
+async function cacheGeneratedOutput(origUrl, label) {
+  const blob = await downloadKieFile(origUrl);
+  if (!blob) return { url: origUrl, blobId: null, cached: false };
+  return { url: origUrl, blobId: await saveBlob(blob, '', { label, made: true }), cached: true };
 }
 

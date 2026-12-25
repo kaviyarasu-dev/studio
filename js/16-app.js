@@ -79,12 +79,14 @@ function bindVideoEvents() {
   $('vidPreviewPayloadBtn').onclick = () => {
     const pre = $('vidPayloadPreview');
     try {
-      const st = resolveVideo(getVidModel(), vidChosen(), vidState.slots);
+      const composer = vidComposer();
+      const st = resolveVideo(getVidModel(), vidChosen(), vidState.slots, countsOf(composer));
       const dummy = {};
       for (const sDef of st.slots) {
         dummy[sDef.id] = (vidState.slots[sDef.id] || []).map((_, i) => `<${sDef.id}_url_${i + 1}>`);
       }
-      const composer = vidComposer();
+      composer.subjects = subjectPlaceholders(composer.subjects);
+      composer.voices = voicePlaceholders(composer.voices);
       if (!composer.prompt && !st.shown.multi_shots && !getVidModel().noPrompt && vidState.vidMode === 'storyboard') composer.prompt = compileStoryboardText();
       const req = buildVidRequest(composer, dummy);
       pre.textContent = JSON.stringify({ endpoint: 'https://api.kie.ai/api/v1/jobs/createTask', method: 'POST', payload: req.body }, null, 2);
@@ -174,8 +176,12 @@ function bindVideoEvents() {
   $('vidPickerResultCount').textContent = `${VIDEO_MODELS.length} models`;
   $('vidEmptyDesc').innerHTML = `Choose from ${VIDEO_MODELS.length} active Kie.ai Video, Avatar, Upscale &amp; Seed Audio 1.5 models (<span class="kbd">⌘K</span>), upload media or pull images directly from Image Studio &amp; Saved Characters, and press <span class="kbd">⌘↵</span>.`;
 
+  bindOmniEvents();
+
   renderVidActiveModelCard();
   renderVidTaskIdBlock();
+  renderVidSubjects();
+  renderOmniBlock();
   renderVidSlots();
   renderVidModelOptions();
   updateVidGoLabel();
@@ -185,6 +191,7 @@ function bindVideoEvents() {
 
 (async function init() {
   renderActiveModelCard();
+  renderImageSubjects();
   renderModelOptions();
   bindEvents();
   bindVideoEvents();

@@ -69,6 +69,34 @@ const seedanceCheck = c => {
 };
 const SEEDANCE_NOTE = 'Seedance is not in Kie\'s live model list, so these settings could not be checked against Kie. They follow a third-party schema.';
 
+// --- Kling elements (@name in the prompt) ---
+const KLING_30_ELEMENTS = {
+  field: 'kling_elements', max: 3, descRequired: true, imageTypes: IMG_JPG_PNG, imageMB: 10,
+  video: { types: VID_MP4_MOV, trim: true }, audio: {},
+  toApi: s => ({
+    name: s.name.trim(),
+    description: s.desc.trim(),
+    element_input_urls: s.video ? [s.video] : s.images,
+    ...(s.audio ? { element_input_audio_urls: [s.audio] } : {}),
+    ...(s.video && s.end !== '' ? { start_time: Math.round(Number(s.start || 0) * 1000), end_time: Math.round(Number(s.end) * 1000) } : {})
+  })
+};
+const KLING_40_ELEMENTS = {
+  field: 'elements', max: 7, tag: true, descMax: 100, video: { max: 3 }, audio: { characterOnly: true },
+  check: (list, voices, n) => {
+    const videos = (n.videoRefs || 0) + list.filter(s => s.video).length;
+    const total = (n.imageRefs || 0) + (n.videoRefs || 0) + list.length + voices.length;
+    if (videos > 5) return `Reference videos and video elements together: at most 5 (now ${videos}).`;
+    return total > 15 ? `Images, videos, elements and voices together: at most 15 (now ${total}).` : null;
+  },
+  toApi: klingElement
+};
+const KLING_40_FLASH_ELEMENTS = {
+  ...KLING_40_ELEMENTS,
+  when: inMode('reference'),
+  toApi: s => ({ type: s.video ? 'video' : 'image', ...klingElement(s) })
+};
+
 const VIDEO_MODELS = [
   // --- 1. FLAGSHIP & MULTI-MODAL ---
   {
@@ -117,8 +145,9 @@ const VIDEO_MODELS = [
     extendTarget: 'gemini_omni_extend',
     upscaleTarget: 'topaz_video_upscale',
     quotaLimit: 7,
-    desc: 'Video with native audio from text, references, first/last frames, or by editing a video. 360p–4K, 3–15 s. Extend works on 360p / 720p results.',
+    desc: 'Video with native audio from text, references, saved characters, first/last frames, or by editing a video. 360p–4K, 3–15 s. Extend works on 360p / 720p results.',
     t2v: 'google/gemini-omni-flash-1-2',
+    omni: { characters: 2, when: c => c.o.input_mode !== 'frames' },
     maxPrompt: 20000,
     promptRequired: true,
     supportsMultiShot: true,
@@ -151,8 +180,9 @@ const VIDEO_MODELS = [
     outputType: 'video',
     upscaleTarget: 'topaz_video_upscale',
     quotaLimit: 7,
-    desc: 'Video from text, up to 7 reference images and 1 trimmed video clip; 720p–4K, 4–10 s.',
+    desc: 'Video from text, up to 7 reference images, 1 trimmed video clip, and your own Gemini voices and characters; 720p–4K, 4–10 s.',
     t2v: 'gemini-omni-video',
+    omni: { voices: 3, characters: 3, charactersUseQuota: true },
     maxPrompt: 20000,
     promptRequired: true,
     supportsMultiShot: true,
@@ -265,8 +295,10 @@ const VIDEO_MODELS = [
     apiType: 'jobs',
     outputType: 'video',
     upscaleTarget: 'topaz_video_upscale',
-    desc: 'Up to 10 images and 5 videos as references (@image_1, @video_1). 3–30 s, 720p–4K, SDR/HDR.',
+    desc: 'Images and videos as references (@image_1, @video_1), up to 7 named elements and 3 voices (@name). 3–30 s, 720p–4K, SDR/HDR.',
     t2v: 'kling-4.0/reference-to-video',
+    subjects: KLING_40_ELEMENTS,
+    voices: { field: 'voices', max: 3 },
     maxPrompt: 8000,
     promptRequired: true,
     supportsMultiShot: true,
@@ -278,7 +310,7 @@ const VIDEO_MODELS = [
       optSelect('duration','Duration (sec)',secs(3,30),'5',{ int: true }),
       optSelect('resolution','Resolution',['720p','1080p','4k'],'1080p'),
       optSelect('dynamic_range','Dynamic Range',['sdr','hdr'],'sdr',{ showIf: c => c.o.resolution !== '720p' }),
-      optSelect('aspect_ratio','Aspect Ratio',['auto','16:9','9:16','1:1','21:9','4:3','3:4'], c => has(c,'imageRefs','videoRefs') ? 'auto' : '16:9'),
+      optSelect('aspect_ratio','Aspect Ratio',['auto','16:9','9:16','1:1','21:9','4:3','3:4'], c => has(c,'imageRefs','videoRefs','subjects') ? 'auto' : '16:9'),
       optCheck('keep_original_sound','Keep Original Video Sound',false,{ showIf: c => c.n.videoRefs > 0 })
     ]
   },
@@ -290,8 +322,9 @@ const VIDEO_MODELS = [
     apiType: 'jobs',
     outputType: 'video',
     upscaleTarget: 'kie_video_upscale',
-    desc: 'Fast 720p Kling 4.0, 3–20 s. Either a first frame, or reference images / videos. No last frame on Flash.',
+    desc: 'Fast 720p Kling 4.0, 3–20 s. Either a first frame, or reference images / videos / named elements. No last frame on Flash.',
     t2v: 'kling-4.0/flash-keyframe-to-video',
+    subjects: KLING_40_FLASH_ELEMENTS,
     id: c => c.o.input_mode === 'reference' ? 'kling-4.0/flash-reference-to-video' : 'kling-4.0/flash-keyframe-to-video',
     maxPrompt: 8000,
     promptRequired: true,
@@ -306,7 +339,7 @@ const VIDEO_MODELS = [
       optSelect('resolution','Resolution',['720p'],'720p'),
       optSelect('aspect_ratio','Aspect Ratio',
         c => c.o.input_mode === 'reference' ? ['auto','16:9','9:16','1:1','21:9','4:3','3:4'] : ['16:9','9:16','1:1','21:9','4:3','3:4'],
-        c => c.o.input_mode === 'reference' && has(c,'imageRefs','videoRefs') ? 'auto' : '16:9',
+        c => c.o.input_mode === 'reference' && has(c,'imageRefs','videoRefs','subjects') ? 'auto' : '16:9',
         { showIf: c => !c.n.firstFrame }),
       optCheck('keep_original_sound','Keep Original Video Sound',false,{ showIf: c => c.n.videoRefs > 0 })
     ]
@@ -318,8 +351,9 @@ const VIDEO_MODELS = [
     apiType: 'jobs',
     outputType: 'video',
     upscaleTarget: 'topaz_video_upscale',
-    desc: 'std / pro / 4K, 3–15 s, first & last frame, multi-shot storyboard (up to 5 shots) and Elements.',
+    desc: 'std / pro / 4K, 3–15 s, first & last frame, multi-shot storyboard (up to 5 shots) and up to 3 named elements (@name).',
     t2v: 'kling-3.0/video',
+    subjects: KLING_30_ELEMENTS,
     maxPrompt: 2500,
     promptRequired: c => !c.o.multi_shots,
     supportsMultiShot: true,
@@ -333,8 +367,7 @@ const VIDEO_MODELS = [
       optSelect('duration','Duration (sec)',secs(3,15),'5',{ showIf: c => !c.o.multi_shots }),
       optSelect('aspect_ratio','Aspect Ratio',['16:9','9:16','1:1'],'16:9',{ showIf: c => !c.n.firstFrame }),
       optCheck('sound','Generate Native Sound',true),
-      optCheck('multi_shots','Enable Multi-Shot (uses the Storyboard shots)',false),
-      optText('kling_elements','Elements JSON (optional, max 3)','[{"name":"hero","description":"…","element_input_urls":["url1","url2"]}]')
+      optCheck('multi_shots','Enable Multi-Shot (uses the Storyboard shots)',false)
     ],
     validate(c) {
       if (lastNeedsFirst(c)) return lastNeedsFirst(c);
@@ -346,16 +379,9 @@ const VIDEO_MODELS = [
         if (shots.some(s => !(s.duration >= 1 && s.duration <= 12))) return 'Each shot lasts 1–12 seconds.';
         if (total < 3 || total > 15) return `Shots must add up to 3–15 seconds (now ${total}).`;
       }
-      if (c.o.kling_elements) {
-        let list;
-        try { list = JSON.parse(c.o.kling_elements); } catch { return 'Elements JSON is not valid JSON.'; }
-        if (!Array.isArray(list) || list.length > 3 || list.some(e => !e?.name || !e.description || !Array.isArray(e.element_input_urls)))
-          return 'Elements: a list of up to 3 items, each with name, description and element_input_urls.';
-      }
       return null;
     },
     finish(input, c) {
-      if (input.kling_elements) input.kling_elements = JSON.parse(input.kling_elements);
       if (input.multi_shots) {
         input.multi_prompt = c.shots.map(s => ({ prompt: s.prompt, duration: s.duration }));
         input.duration = String(c.shots.reduce((a, s) => a + s.duration, 0));
@@ -643,13 +669,16 @@ const VIDEO_MODELS = [
     categories: ['cinematic'],
     apiType: 'jobs',
     outputType: 'video',
-    desc: 'Animates a source image (required), with optional last frame. 1–15 s, up to 1080p.',
+    desc: 'Animates a source image (required), with optional first, last, loop and mid-video keyframes. 1–15 s, up to 1080p.',
     t2v: 'grok-imagine-video-1-5-preview',
     maxPrompt: 4096,
     promptRequired: false,
     slots: [
       slotDef('firstFrame', 'Source Image (required, @image1)', 'image', 1, 'image_urls', { asArray: true, required: true, types: IMG_WEB, maxMB: 20 }),
-      slotDef('lastFrame',  'Last Frame (optional)', 'image', 1, 'last_frame_url', { types: IMG_WEB, maxMB: 20 })
+      slotDef('startFrame', 'First Frame (optional)', 'image', 1, 'first_frame_url', { types: IMG_WEB, maxMB: 20 }),
+      slotDef('lastFrame',  'Last Frame (optional)', 'image', 1, 'last_frame_url', { types: IMG_WEB, maxMB: 20 }),
+      slotDef('loopFrame',  'Loop Image (starts and ends on it)', 'image', 1, 'loop_url', { types: IMG_WEB, maxMB: 20 }),
+      slotDef('keyframes',  'Mid-video Keyframes (up to 4)', 'image', 4, 'keyframes', { asArray: true, timed: true, types: IMG_WEB, maxMB: 20 })
     ],
     options: [
       optSelect('aspect_ratio','Aspect Ratio',['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3'],'auto'),
@@ -657,7 +686,17 @@ const VIDEO_MODELS = [
       optSelect('duration','Duration (sec)',secs(1,15),'8',{ int: true }),
       optCheck('enable_audio','Generate Audio',true),
       optCheck('nsfw_checker','NSFW Checker',false)
-    ]
+    ],
+    validate(c) {
+      if (c.n.loopFrame && (c.n.startFrame || c.n.lastFrame)) return 'Use a Loop Image, or First / Last Frame, not both.';
+      if (!c.n.keyframes) return null;
+      const length = Number(c.o.duration), times = (c.times.keyframes || []).map(Number);
+      if (times.some(t => !Number.isInteger(t) || t <= 0 || t >= length)) return `Keyframe times must be whole seconds, above 0 and below the duration (${length} s).`;
+      return new Set(times).size !== times.length ? 'Two keyframes cannot be at the same second.' : null;
+    },
+    finish(input, c) {
+      if (input.keyframes) input.keyframes = input.keyframes.map((url, i) => ({ url, timestamp_s: Number(c.times.keyframes[i]) }));
+    }
   },
   {
     key: 'vidu_q4_i2v',
@@ -863,6 +902,7 @@ const VIDEO_MODELS = [
       optSelect('reference_task_type','Reference Task',['auto','reference','edit','extend'],'auto',{ showIf: c => c.o.input_mode === 'reference' }),
       optSelect('resolution','Resolution', c => c.o.variant === 'prime' ? ['480P','720P','1080P','4K'] : ['480P','720P','1080P'], '720P'),
       optSelect('dynamic_range','Dynamic Range',['sdr','hdr'],'sdr',{ showIf: c => c.o.variant === 'prime' && c.o.resolution === '4K' }),
+      optCheck('return_last_frame','Also save the Last Frame (to continue from)',false),
       optSelect('aspect_ratio','Aspect Ratio',
         c => ['edit','extend'].includes(c.o.reference_task_type) && c.o.input_mode === 'reference' ? ['adaptive']
           : ['adaptive','16:9','9:16','1:1','4:3','3:4','21:9', ...(c.o.variant === 'prime' ? ['UHD','DCI'] : [])],
@@ -886,19 +926,20 @@ const VIDEO_MODELS = [
     apiType: 'jobs',
     outputType: 'video',
     upscaleTarget: 'topaz_video_upscale',
-    desc: '720p with sound, 4–30 s. Up to 20 images, 5 videos, 5 audio clips (@Image1, @Video1, @Audio1). For image-to-video write "use @Image1 as the first frame".',
+    desc: '720p with sound, 4–30 s. Up to 20 images, 5 videos, 5 audio clips (@Image1, @Video1, @Audio1), or continue a previous shot. For image-to-video write "use @Image1 as the first frame".',
     t2v: 'muse/video-2-0',
     maxPrompt: 32000,
     promptRequired: true,
     slots: [
       slotDef('imageRefs', 'Reference Images (up to 20)', 'image', 20, 'reference_images', { asArray: true }),
       slotDef('videoRefs', 'Reference Videos (up to 5)', 'video', 5, 'reference_videos', { asArray: true, types: VID_MP4_MOV }),
-      slotDef('audioRefs', 'Reference Audio (up to 5)', 'audio', 5, 'reference_audios', { asArray: true })
+      slotDef('audioRefs', 'Reference Audio (up to 5)', 'audio', 5, 'reference_audios', { asArray: true }),
+      slotDef('prevVideo', 'Previous Shot to Continue (describe only what happens next)', 'video', 1, 'previous_video', { types: VID_MP4_MOV })
     ],
     options: [
       optSelect('ratio','Aspect Ratio',['16:9','9:16','1:1','4:3','3:4','21:9','auto'],'16:9'),
       optSelect('resolution','Resolution',['720p'],'720p'),
-      optNum('duration','Duration (4–30 sec)',4,30,10,1,{ int: true }),
+      optSelect('duration','Duration (sec)',['-1', ...secs(4,30)],'10',{ int: true, labels: { '-1': 'Auto' } }),
       optCheck('nsfw_checker','NSFW Checker',false)
     ]
   },
@@ -1074,13 +1115,14 @@ const VIDEO_MODELS = [
     apiType: 'jobs',
     outputType: 'video',
     upscaleTarget: 'topaz_video_upscale',
-    desc: 'Classic talking avatar from one photo and audio under 60 s.',
+    desc: 'Classic talking avatar from one photo and audio under 60 s. With several people in the photo, "Detect speakers" (free) lets you pick who talks.',
     t2v: 'omnihuman-1-5',
     maxPrompt: 300,
     promptRequired: false,
     slots: [
       slotDef('firstFrame', 'Portrait Photo (required)', 'image', 1, 'image_url', { required: true, types: IMG_WEB, maxMB: 10 }),
-      slotDef('audioRefs',  'Driving Audio (required, under 60 s)', 'audio', 1, 'audio_url', { required: true })
+      slotDef('audioRefs',  'Driving Audio (required, under 60 s)', 'audio', 1, 'audio_url', { required: true }),
+      slotDef('masks',      'Speaker Masks (optional: who talks)', 'image', 5, 'mask_url', { asArray: true, detect: true, types: IMG_WEB, maxMB: 10 })
     ],
     options: [
       optSelect('output_resolution','Resolution',['720','1080'],'1080',{ labels: { '720': '720p', '1080': '1080p' } }),
