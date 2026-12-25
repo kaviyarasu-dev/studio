@@ -1,0 +1,208 @@
+'use strict';
+/* --- CLEAR CACHED VIDEO/AUDIO BLOBS (PRESERVES METADATA & TASK IDS) --- */
+async function clearCachedVideoBlobs() {
+  if (!confirm('Delete all cached Video & Audio files from IndexedDB to free disk space?\n\nYour Video History prompts, settings, and Kie.ai Task IDs will be kept safely.')) return;
+  const blobs = await dbGetAll('blobs');
+  let freed = 0, removed = 0;
+  for (const b of blobs) {
+    const t = b.mediaType || (b.mime?.startsWith('video/') ? 'video' : (b.mime?.startsWith('audio/') ? 'audio' : 'image'));
+    if (t === 'video' || t === 'audio') {
+      freed += b.size || (b.blob ? b.blob.size : 0);
+      removed++;
+      if (objUrlCache.has(b.id)) {
+        URL.revokeObjectURL(objUrlCache.get(b.id));
+        objUrlCache.delete(b.id);
+      }
+      await dbDel('blobs', b.id);
+    }
+  }
+  for (const h of vidState.hist) {
+    let changed = false;
+    for (const o of (h.outputs || [])) {
+      if (o.blobId) { o.blobId = null; o.cached = false; changed = true; }
+    }
+    if (changed) await dbPut('video_history', h);
+  }
+  await renderVidHistory();
+  await updateStorageStats();
+  toast(`Freed ${(freed / (1024 * 1024)).toFixed(2)} MB (${removed} cached media file(s) cleared). History metadata preserved.`, 'ok', 4500);
+}
+
+function bindVideoEvents() {
+  document.querySelectorAll('[data-studio]').forEach(b => b.onclick = () => setActiveStudio(b.dataset.studio));
+  document.querySelectorAll('[data-vmode]').forEach(b => b.onclick = () => setVidMode(b.dataset.vmode));
+
+  $('vidOpenModelPickerBtn').onclick = openVidModelPicker;
+  $('vidModelPickerClose').onclick = () => { $('vidModelPickerModal').hidden = true; };
+  $('vidModelPickerModal').onclick = e => { if (e.target === $('vidModelPickerModal')) $('vidModelPickerModal').hidden = true; };
+  $('vidModelSearchInput').addEventListener('input', renderVidModelPicker);
+
+  $('vidTaskIdPicker').onchange = e => {
+    if (e.target.value) $('vidTaskIdInput').value = e.target.value;
+    validateVidLive();
+  };
+  $('vidTaskIdInput').addEventListener('input', validateVidLive);
+
+  $('vidAddShotBtn').onclick = () => {
+    vidState.shots.push({ duration: 3, prompt: '' });
+    renderVidShots();
+  };
+  $('vidSyncShotsBtn').onclick = () => {
+    const compiled = compileStoryboardText();
+    if (!compiled) return toast('Enter at least one shot description first.', 'warn');
+    $('vidPrompt').value = compiled;
+    validateVidLive();
+    toast('Compiled storyboard into Video Prompt!', 'ok');
+  };
+
+  $('vidSwapFramesBtn').onclick = async () => {
+    const tmp = vidState.slots.firstFrame;
+    vidState.slots.firstFrame = vidState.slots.lastFrame;
+    vidState.slots.lastFrame = tmp;
+    await renderVidSlots();
+    toast('Swapped First Frame ↔ Last Frame.', 'ok');
+  };
+
+  attachEnhanceControls($('vidPrompt'), $('aiBtnVidPrompt'), $('aiUndoVidPrompt'), 'video_main');
+  $('vidPrompt').addEventListener('input', validateVidLive);
+  $('vidCustomId').addEventListener('input', validateVidLive);
+
+  document.querySelectorAll('.vid-var-btn').forEach(b => b.onclick = () => setVidVariationCount(b.dataset.vvar));
+  $('vidVarCount').oninput = () => setVidVariationCount($('vidVarCount').value);
+  $('vidGo').onclick = runVideoGeneration;
+
+  const stopVidPoll = () => { vidState.pollingAbort = true; stopForegroundJobs('video'); toast('Stopping. The task stays in the list so you can check it again.', 'warn'); };
+  $('vidCancelPollBtn').onclick = stopVidPoll;
+  $('vidBannerStopBtn').onclick = stopVidPoll;
+
+  $('vidPreviewPayloadBtn').onclick = () => {
+    const pre = $('vidPayloadPreview');
+    try {
+      const st = resolveVideo(getVidModel(), vidChosen(), vidState.slots);
+      const dummy = {};
+      for (const sDef of st.slots) {
+        dummy[sDef.id] = (vidState.slots[sDef.id] || []).map((_, i) => `<${sDef.id}_url_${i + 1}>`);
+      }
+      const composer = vidComposer();
+      if (!composer.prompt && !st.shown.multi_shots && !getVidModel().noPrompt && vidState.vidMode === 'storyboard') composer.prompt = compileStoryboardText();
+      const req = buildVidRequest(composer, dummy);
+      pre.textContent = JSON.stringify({ endpoint: 'https://api.kie.ai/api/v1/jobs/createTask', method: 'POST', payload: req.body }, null, 2);
+      pre.hidden = false;
+    } catch (e) {
+      pre.textContent = 'Extra JSON: ' + e.message;
+      pre.hidden = false;
+    }
+  };
+
+  $('vidHistSearch').addEventListener('input', e => { vidState.histSearch = e.target.value; renderVidHistory(); });
+  $('vidHistFilters').querySelectorAll('[data-vfilter]').forEach(btn => {
+    btn.onclick = () => {
+      vidState.histFilter = btn.dataset.vfilter;
+      $('vidHistFilters').querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b === btn));
+      renderVidHistory();
+    };
+  });
+  $('vidDensityBtn').onclick = () => {
+    vidState.compactGallery = !vidState.compactGallery;
+    $('vidDensityBtn').textContent = vidState.compactGallery ? 'Comfortable' : 'Compact';
+    renderVidHistory();
+  };
+  $('vidSelectAllBtn').onclick = () => {
+    if (vidState.selectedHistIds.size === vidState.hist.length && vidState.hist.length > 0) vidState.selectedHistIds.clear();
+    else vidState.hist.forEach(h => vidState.selectedHistIds.add(h.id));
+    renderVidHistory();
+  };
+  $('vidZipSelectedBtn').onclick = () => {
+    const picked = vidState.hist.filter(h => vidState.selectedHistIds.has(h.id));
+    downloadHistoryAsZip(picked, `kie-videos-selected-${new Date().toISOString().slice(0,10)}.zip`).catch(e => toast(e.message, 'err'));
+  };
+  $('vidZipAllBtn').onclick = () => {
+    downloadHistoryAsZip(vidState.hist, `kie-all-videos-${new Date().toISOString().slice(0,10)}.zip`).catch(e => toast(e.message, 'err'));
+  };
+  $('vidClearHistBtn').onclick = async () => {
+    if (!confirm('Clear all video/audio history entries?')) return;
+    await dbClear('video_history');
+    vidState.hist = [];
+    vidState.selectedHistIds.clear();
+    await renderVidHistory();
+    refreshVidTaskIdPicker();
+    await updateStorageStats();
+    toast('Video history cleared.');
+  };
+
+  const closeVlb = () => {
+    $('vlbVideo').pause();
+    $('vlbAudio').pause();
+    $('vidLightboxModal').hidden = true;
+  };
+  $('vlbCloseBtn').onclick = closeVlb;
+  $('vidLightboxModal').onclick = e => { if (e.target === $('vidLightboxModal')) closeVlb(); };
+  $('vlbPrevBtn').onclick = () => { if (vlbState.index > 0) { vlbState.index--; renderVidLightboxItem(); } };
+  $('vlbNextBtn').onclick = () => { if (vlbState.index < vlbState.items.length - 1) { vlbState.index++; renderVidLightboxItem(); } };
+
+  $('vlbCapCurrentBtn').onclick = () => captureFrameFromVideo('current');
+  $('vlbCapLastBtn').onclick = () => captureFrameFromVideo('last');
+  $('vlbUseCapFirstBtn').onclick = async () => {
+    if (!vlbState.capturedFrame) return;
+    closeVlb();
+    await sendImageToVideoSlot({ blobId: vlbState.capturedFrame.blobId, remoteUrl: '', uploadedAt: 0, name: 'captured-frame.png' }, 'firstFrame');
+  };
+  $('vlbUseCapImgBtn').onclick = async () => {
+    if (!vlbState.capturedFrame) return;
+    closeVlb();
+    state.refs.push({ blobId: vlbState.capturedFrame.blobId, remoteUrl: '', uploadedAt: 0, name: 'video-frame.png' });
+    setActiveStudio('image');
+    await renderRefs();
+    toast('Added captured video frame to Image Studio references!', 'ok');
+  };
+  $('vlbDlCapBtn').onclick = () => {
+    if (!vlbState.capturedFrame) return;
+    triggerDownloadBlob(vlbState.capturedFrame.blob, `captured-frame-${Date.now()}.png`);
+  };
+
+  $('assetPickerClose').onclick = () => { $('assetPickerModal').hidden = true; };
+  $('assetPickerModal').onclick = e => { if (e.target === $('assetPickerModal')) $('assetPickerModal').hidden = true; };
+  $('assetPickerTabs').querySelectorAll('[data-atab]').forEach(btn => {
+    btn.onclick = () => {
+      assetPickerTab = btn.dataset.atab;
+      $('assetPickerTabs').querySelectorAll('[data-atab]').forEach(b => b.classList.toggle('on', b === btn));
+      renderAssetPicker();
+    };
+  });
+  $('assetPickerSearch').addEventListener('input', renderAssetPicker);
+
+  $('autoCacheVideoToggle').checked = getAutoCacheVideo();
+  $('autoCacheVideoToggle').onchange = e => {
+    setAutoCacheVideo(e.target.checked);
+    toast(e.target.checked ? 'Auto-cache videos to IndexedDB: ON' : 'Auto-cache videos: OFF (saves disk space)', 'ok');
+  };
+  $('clearVideoBlobsBtn').onclick = () => clearCachedVideoBlobs().catch(e => toast(e.message, 'err'));
+
+  $('vidPickerResultCount').textContent = `${VIDEO_MODELS.length} models`;
+  $('vidEmptyDesc').innerHTML = `Choose from ${VIDEO_MODELS.length} active Kie.ai Video, Avatar, Upscale &amp; Seed Audio 1.5 models (<span class="kbd">⌘K</span>), upload media or pull images directly from Image Studio &amp; Saved Characters, and press <span class="kbd">⌘↵</span>.`;
+
+  renderVidActiveModelCard();
+  renderVidTaskIdBlock();
+  renderVidSlots();
+  renderVidModelOptions();
+  updateVidGoLabel();
+  const savedStudio = (() => { try { return localStorage.getItem('kie_active_studio'); } catch { return 'image'; } })();
+  setActiveStudio(savedStudio === 'video' ? 'video' : 'image');
+}
+
+(async function init() {
+  renderActiveModelCard();
+  renderModelOptions();
+  bindEvents();
+  bindVideoEvents();
+  setMode('simple');
+  try {
+    db = await openDB();
+    await migrateLegacyLocalStorage();
+    await reloadDataFromDB();
+    resumePendingJobs();
+  } catch (err) {
+    $('storageStats').textContent = 'IndexedDB unavailable: ' + (err?.message || err);
+    toast('Storage warning: ' + (err?.message || err), 'err');
+  }
+})();

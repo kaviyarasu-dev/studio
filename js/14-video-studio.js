@@ -1,0 +1,999 @@
+'use strict';
+/* =========================
+   19. VIDEO STUDIO ENGINE, SLOTS, DUAL API, LIGHTBOX & FRAME CAPTURE
+   ========================= */
+function loadPinnedVidModels() {
+  try {
+    const raw = localStorage.getItem('kie_pinned_vid_models');
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return new Set(arr);
+    }
+  } catch {}
+  return new Set(['veo31_gen', 'kling_45_preview', 'kling_40_keyframe', 'seedance_26', 'gemini_omni_12', 'kling_30_motion', 'seed_audio_v2a']);
+}
+function savePinnedVidModels() {
+  try { localStorage.setItem('kie_pinned_vid_models', JSON.stringify([...vidState.pinnedModels])); } catch {}
+}
+
+function getAutoCacheVideo() {
+  try {
+    const v = localStorage.getItem('kie_auto_cache_video');
+    return v === null ? true : v === '1';
+  } catch { return true; }
+}
+function setAutoCacheVideo(val) {
+  try { localStorage.setItem('kie_auto_cache_video', val ? '1' : '0'); } catch {}
+}
+
+const vidState = {
+  activeStudio: 'image',
+  vidMode: 'single',
+  category: 'flagship',
+  modelKey: 'veo31_gen',
+  pickerCat: 'all',
+  pinnedModels: loadPinnedVidModels(),
+  slots: {
+    firstFrame: [],
+    lastFrame: [],
+    imageRefs: [],
+    videoRefs: [],
+    audioRefs: []
+  },
+  shots: [
+    { duration: 3, prompt: '' },
+    { duration: 3, prompt: '' }
+  ],
+  hist: [],
+  selectedHistIds: new Set(),
+  histFilter: 'all',
+  histSearch: '',
+  compactGallery: false,
+  pollingAbort: false,
+  urlOpenSlot: null,
+  assetPickerTarget: null,
+  slotsByModel: {},
+  chosenByModel: {}
+};
+
+const getVidModel = () => VIDEO_MODELS.find(m => m.key === vidState.modelKey) || VIDEO_MODELS[0];
+
+function setActiveStudio(studio) {
+  const s = studio === 'video' ? 'video' : 'image';
+  vidState.activeStudio = s;
+  try { localStorage.setItem('kie_active_studio', s); } catch {}
+  document.querySelectorAll('[data-studio]').forEach(b => b.classList.toggle('on', b.dataset.studio === s));
+  $('imgWorkspace').hidden = s !== 'image';
+  $('vidWorkspace').hidden = s !== 'video';
+  $('imgModeSwitch').hidden = s !== 'image';
+  $('vidModeSwitch').hidden = s !== 'video';
+  if (s === 'video') {
+    refreshVidTaskIdPicker();
+    validateVidLive();
+  }
+}
+
+function setVidMode(mode) {
+  vidState.vidMode = mode === 'storyboard' ? 'storyboard' : 'single';
+  document.querySelectorAll('[data-vmode]').forEach(b => b.classList.toggle('on', b.dataset.vmode === vidState.vidMode));
+  $('vidStoryboardBlock').hidden = vidState.vidMode !== 'storyboard';
+  if (getVidModel().klingMultiPrompt) vidChosen().multi_shots = vidState.vidMode === 'storyboard';
+  if (vidState.vidMode === 'storyboard') renderVidShots();
+  validateVidLive();
+}
+
+const emptySlots = () => ({ firstFrame: [], lastFrame: [], imageRefs: [], videoRefs: [], audioRefs: [] });
+// choices and attached files are kept per model, so nothing carries over to another one
+const vidChosen = (key = vidState.modelKey) => (vidState.chosenByModel[key] ||= {});
+
+function selectVidModel(modelKey, presetOptions = null) {
+  const m = VIDEO_MODELS.find(x => x.key === modelKey);
+  if (!m) return;
+  const changed = m.key !== vidState.modelKey;
+  vidState.slotsByModel[vidState.modelKey] = vidState.slots;
+  vidState.modelKey = m.key;
+  vidState.slots = (vidState.slotsByModel[m.key] ||= emptySlots());
+  if (presetOptions) vidState.chosenByModel[m.key] = { ...presetOptions };
+  if (changed) {
+    $('vidCustomId').value = '';
+    $('vidExtra').value = '';
+    $('vidTaskIdInput').value = '';
+    $('vidPayloadPreview').hidden = true;
+    vidState.urlOpenSlot = null;
+    if (m.categories.includes('upscale')) setVidVariationCount(1);
+  }
+  if (!m.categories.includes(vidState.category)) vidState.category = m.categories[0];
+  if (m.klingMultiPrompt && vidState.vidMode === 'storyboard') vidChosen().multi_shots = true;
+  renderVidActiveModelCard();
+  renderVidTaskIdBlock();
+  renderVidModelOptions();
+  renderVidSlots();
+  updateVidGoLabel();
+}
+
+// picks the Input Type / tier that puts a slot on screen
+function showSlot(slotId) {
+  const m = getVidModel();
+  if (!m.slots.some(s => s.id === slotId)) return false;
+  const visible = () => resolveVideo(m, vidChosen(), vidState.slots).slots.some(s => s.id === slotId);
+  if (visible()) return true;
+  const chosen = vidChosen();
+  for (const opt of m.options.filter(o => o.ui && o.type === 'select')) {
+    const before = chosen[opt.k];
+    for (const value of pick(opt.values, { o: {}, n: {} })) {
+      chosen[opt.k] = value;
+      if (visible()) return true;
+    }
+    if (before === undefined) delete chosen[opt.k];
+    else chosen[opt.k] = before;
+  }
+  if (chosen.multi_shots) setVidMode('single');
+  return visible();
+}
+
+function renderVidActiveModelCard() {
+  const m = getVidModel();
+  const catObj = VIDEO_CATEGORIES.find(c => c.id === vidState.category) || VIDEO_CATEGORIES[0];
+  $('vidActiveCatLabel').textContent = catObj.label;
+  $('vidActiveModelName').textContent = m.name;
+  $('vidActiveModelDesc').textContent = m.desc;
+  $('vidActiveModelIdBadge').textContent = m.t2v;
+
+  const slotSummary = m.slots.length
+    ? [...new Set(m.slots.map(s => s.label.split('(')[0].trim()))].slice(0, 3).join(' · ')
+    : (m.needsTaskId ? 'Task ID Input' : 'Text Only');
+  $('vidActiveModelBadges').innerHTML = `
+    <span class="pill">${esc(slotSummary)}</span>
+    ${m.outputType === 'audio' ? '<span class="pill ok">Audio Out</span>' : ''}
+    ${m.quotaLimit ? `<span class="pill warn">${m.quotaLimit}-Unit Quota</span>` : ''}
+    ${m.extendTarget ? '<span class="pill ok">Extendable</span>' : ''}
+    ${m.noPrompt ? '<span class="pill ok">No Prompt</span>' : ''}
+    ${m.unverified ? `<span class="pill warn" title="${esc(m.unverifiedNote)}">⚠ Not in Kie's list</span>` : '<span class="pill ok">Live schema</span>'}
+  `;
+}
+
+function openVidModelPicker() {
+  $('vidModelPickerModal').hidden = false;
+  $('vidModelSearchInput').value = '';
+  renderVidModelPicker();
+  setTimeout(() => $('vidModelSearchInput').focus(), 30);
+}
+
+function renderVidModelPicker() {
+  const q = $('vidModelSearchInput').value.trim().toLowerCase();
+  const tabsEl = $('vidPickerCatTabs');
+  tabsEl.innerHTML = '';
+
+  const allTabs = [
+    { id: 'all', label: `All (${VIDEO_MODELS.length})` },
+    { id: 'pinned', label: `★ Pinned (${vidState.pinnedModels.size})` },
+    ...VIDEO_CATEGORIES.map(c => ({ id: c.id, label: `${c.label} (${VIDEO_MODELS.filter(m => m.categories.includes(c.id)).length})` }))
+  ];
+
+  for (const t of allTabs) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'picker-tab' + (vidState.pickerCat === t.id ? ' on' : '');
+    b.textContent = t.label;
+    b.onclick = () => { vidState.pickerCat = t.id; renderVidModelPicker(); };
+    tabsEl.append(b);
+  }
+
+  let list = VIDEO_MODELS.filter(m => {
+    if (vidState.pickerCat === 'pinned') return vidState.pinnedModels.has(m.key);
+    if (vidState.pickerCat !== 'all') return m.categories.includes(vidState.pickerCat);
+    return true;
+  });
+
+  if (q) {
+    list = VIDEO_MODELS.filter(m => {
+      const hay = `${m.name} ${m.desc} ${m.t2v} ${m.i2v || ''} ${m.categories.join(' ')} ${m.apiType} ${m.outputType} ${m.slots.map(s=>s.label).join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  if (vidState.pickerCat === 'all' && !q) {
+    list = [...list].sort((a, b) => (vidState.pinnedModels.has(b.key) ? 1 : 0) - (vidState.pinnedModels.has(a.key) ? 1 : 0));
+  }
+
+  $('vidPickerResultCount').textContent = `${list.length} models`;
+  const grid = $('vidPickerModelGrid');
+  grid.innerHTML = '';
+
+  if (!list.length) {
+    grid.innerHTML = '<div class="muted" style="grid-column:1/-1;padding:20px;text-align:center">No video or audio models match your search.</div>';
+    return;
+  }
+
+  for (const m of list) {
+    const pinned = vidState.pinnedModels.has(m.key);
+    const card = document.createElement('div');
+    card.className = 'm-card' + (m.key === vidState.modelKey ? ' on' : '');
+    card.tabIndex = 0;
+    card.innerHTML = `
+      <div class="m-card-top">
+        <span class="m-card-name">${esc(m.name)}</span>
+        <button type="button" class="pin-btn ${pinned ? 'pinned' : ''}" title="${pinned ? 'Unpin model' : 'Pin model'}">${pinned ? '★' : '☆'}</button>
+      </div>
+      <div class="m-card-desc">${esc(m.desc)}</div>
+      <div class="row" style="gap:4px;margin-top:2px">
+        ${m.outputType === 'audio' ? '<span class="pill ok">Audio</span>' : ''}
+        ${m.needsTaskId ? '<span class="pill acc">Task ID</span>' : ''}
+        ${m.quotaLimit ? `<span class="pill warn">${m.quotaLimit}u Quota</span>` : ''}
+        ${m.extendTarget ? '<span class="pill ok">Extend</span>' : ''}
+        ${m.unverified ? '<span class="pill warn">⚠ Not in Kie\'s list</span>' : ''}
+      </div>`;
+
+    card.querySelector('.pin-btn').onclick = e => {
+      e.stopPropagation();
+      if (vidState.pinnedModels.has(m.key)) vidState.pinnedModels.delete(m.key);
+      else vidState.pinnedModels.add(m.key);
+      savePinnedVidModels();
+      renderVidModelPicker();
+    };
+    const choose = () => {
+      if (vidState.pickerCat !== 'all' && vidState.pickerCat !== 'pinned' && m.categories.includes(vidState.pickerCat)) {
+        vidState.category = vidState.pickerCat;
+      }
+      selectVidModel(m.key);
+      $('vidModelPickerModal').hidden = true;
+    };
+    card.onclick = choose;
+    card.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } };
+    grid.append(card);
+  }
+}
+
+/* --- TASK ID PICKER FOR EXTEND & UPSCALE --- */
+function renderVidTaskIdBlock() {
+  const m = getVidModel();
+  $('vidTaskIdBlock').hidden = !m.needsTaskId;
+  if (m.needsTaskId) refreshVidTaskIdPicker();
+}
+
+function refreshVidTaskIdPicker() {
+  const m = getVidModel();
+  const sel = $('vidTaskIdPicker');
+  if (!sel || !m.needsTaskId) return;
+  const current = $('vidTaskIdInput').value.trim();
+  // only results this model can actually work on
+  const list = vidState.hist.filter(h => h.taskId && (!m.sources || m.sources(h)));
+  sel.innerHTML = `<option value="">${list.length ? '-- Pick a generated video task --' : '-- No eligible result in history yet --'}</option>`;
+  for (const h of list) {
+    const ids = h.taskIds?.length ? h.taskIds : [h.taskId];
+    ids.forEach((id, i) => {
+      const label = `${h.modelName}${ids.length > 1 ? ` #${i + 1}` : ''} · ${formatShortTime(h.createdAt)} · ${(h.prompt || 'Untitled').slice(0, 34)} (${id.slice(0, 12)}…)`;
+      sel.add(new Option(label, id));
+    });
+  }
+  if (current) sel.value = current;
+}
+
+/* --- MULTI-SHOT STORYBOARD BUILDER --- */
+function renderVidShots() {
+  const list = $('vidShotList');
+  list.innerHTML = '';
+  vidState.shots.forEach((sh, idx) => {
+    const row = document.createElement('div');
+    row.className = 'shot-row';
+    row.innerHTML = `
+      <div class="shot-row-head">
+        <span style="font-size:12px;font-weight:700">Shot ${idx + 1}</span>
+        <div class="row" style="gap:5px">
+          <label style="font-size:11px;color:var(--muted)">Sec:</label>
+          <input type="number" class="shot-dur-input mono" min="1" max="15" value="${sh.duration}">
+          <button type="button" class="btn-danger btn-xs shot-rm" ${vidState.shots.length <= 1 ? 'disabled' : ''}>×</button>
+        </div>
+      </div>
+      <textarea rows="2" class="shot-prompt" placeholder="Shot ${idx + 1} camera angle, action & audio…">${esc(sh.prompt)}</textarea>`;
+    row.querySelector('.shot-dur-input').oninput = e => {
+      sh.duration = Math.max(1, Math.min(15, Number(e.target.value) || 3));
+      updateVidShotSummary();
+      validateVidLive();
+    };
+    row.querySelector('.shot-prompt').oninput = e => { sh.prompt = e.target.value; validateVidLive(); };
+    row.querySelector('.shot-rm').onclick = () => {
+      if (vidState.shots.length <= 1) return;
+      vidState.shots.splice(idx, 1);
+      renderVidShots();
+    };
+    list.append(row);
+  });
+  updateVidShotSummary();
+}
+
+function updateVidShotSummary() {
+  const totalSec = vidState.shots.reduce((a, s) => a + (Number(s.duration) || 0), 0);
+  $('vidShotSummary').textContent = `${vidState.shots.length} shot(s) · Total ~${totalSec}s. Click "Apply to Prompt" or generate directly.`;
+}
+
+function compileStoryboardText() {
+  let cursor = 0;
+  return vidState.shots
+    .filter(s => s.prompt.trim())
+    .map((s, idx) => {
+      const start = cursor;
+      const dur = Number(s.duration) || 3;
+      cursor += dur;
+      return `[Shot ${idx + 1} · ${start}s–${cursor}s] ${s.prompt.trim()}`;
+    })
+    .join('\n');
+}
+
+/* --- DYNAMIC MEDIA INPUT SLOTS --- */
+function acceptAttrForMedia(media) {
+  if (media === 'video') return 'video/mp4,video/webm,video/quicktime,video/*';
+  if (media === 'audio') return 'audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac,audio/*';
+  return 'image/png,image/jpeg,image/webp,image/*';
+}
+
+function mediaLabelIcon(media) {
+  if (media === 'video') return '🎬';
+  if (media === 'audio') return '🔊';
+  return '🖼';
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function addFilesToVidSlot(slotId, fileList, expectedMedia) {
+  const m = getVidModel();
+  const sDef = m.slots.find(s => s.id === slotId);
+  if (!sDef) return;
+  const bag = vidState.slots;   // these files belong to this model, even if another one is picked while they upload
+  const files = [...fileList].filter(f => {
+    if (!f || !f.type) return true;
+    return f.type.startsWith(expectedMedia + '/');
+  });
+  if (!files.length) return toast(`Please choose a valid ${expectedMedia} file.`, 'err');
+
+  await whileUploading(async () => {
+    try {
+      let added = 0;
+      for (const f of files) {
+        if (sDef.max > 1 && bag[slotId].length >= sDef.max) {
+          toast(`${sDef.label} accepts max ${sDef.max} file(s).`, 'warn');
+          break;
+        }
+        const problem = fileProblem(f, sDef.types, sDef.maxMB);
+        if (problem) {
+          toast(`${f.name}: ${problem}.`, 'err', 6000);
+          continue;
+        }
+        const blobId = await saveBlob(f, expectedMedia);
+        let remoteUrl = '', uploadedAt = 0;
+        if (getKey()) {
+          const isLarge = f.size > 10 * 1024 * 1024;
+          toast(`Uploading ${f.name} (${formatBytes(f.size)})${isLarge ? ' via stream…' : '…'}`, '', 2400);
+          try {
+            remoteUrl = await uploadBlobToKie(f, f.name, 'studio-video');
+            uploadedAt = Date.now();
+          } catch (err) {
+            toast(`${f.name}: upload failed (${err.message}). It stays attached and is uploaded again when you generate.`, 'warn', 6000);
+          }
+        }
+        const item = {
+          blobId, remoteUrl, uploadedAt,
+          name: f.name || `${expectedMedia}.${expectedMedia === 'video' ? 'mp4' : (expectedMedia === 'audio' ? 'mp3' : 'png')}`,
+          media: expectedMedia,
+          size: f.size || 0
+        };
+        if (sDef.max === 1) bag[slotId] = [item];
+        else bag[slotId].push(item);
+        added++;
+      }
+      await renderVidSlots();
+      await updateStorageStats();
+      if (added) toast(`Added ${added} ${expectedMedia} file(s) to ${sDef.label}.`, 'ok');
+    } catch (err) {
+      toast('Upload error: ' + err.message, 'err', 5500);
+    }
+  });
+}
+
+async function addAssetToVidSlot(slotId, assetObj) {
+  const m = getVidModel();
+  const sDef = m.slots.find(s => s.id === slotId);
+  if (!sDef) return;
+  if (sDef.max === 1) vidState.slots[slotId] = [];
+  else if (vidState.slots[slotId].length >= sDef.max) {
+    toast(`${sDef.label} is full (max ${sDef.max}).`, 'warn');
+    return;
+  }
+  vidState.slots[slotId].push({
+    blobId: assetObj.blobId || null,
+    remoteUrl: assetObj.remoteUrl || assetObj.url || '',
+    uploadedAt: assetObj.uploadedAt || 0,
+    name: assetObj.name || `${sDef.media}-asset`,
+    media: sDef.media,
+    size: assetObj.size || 0
+  });
+  await renderVidSlots();
+}
+
+let slotRenderToken = 0;
+async function renderVidSlots() {
+  const m = getVidModel();
+  const bag = vidState.slots;
+  const token = ++slotRenderToken;
+  const cards = [];
+
+  for (const sDef of m.slots) {
+    const items = bag[sDef.id] || [];
+    const card = document.createElement('div');
+    card.className = 'vid-slot-card';
+    card.dataset.slot = sDef.id;
+    const isUrlOpen = vidState.urlOpenSlot === sDef.id;
+    const countPillClass = sDef.required && !items.length ? 'warn' : (items.length ? 'ok' : '');
+    const limits = [
+      sDef.types ? [...new Set(sDef.types.map(t => t.split('/')[1].replace('mpeg', 'mp3').replace('x-wav', 'wav').replace('wave', 'wav').replace('quicktime', 'mov').replace('x-matroska', 'mkv')))].join(', ').toUpperCase() : '',
+      sDef.maxMB ? `max ${sDef.maxMB} MB` : ''
+    ].filter(Boolean).join(' · ');
+
+    card.innerHTML = `
+      <div class="vid-slot-head">
+        <span class="vid-slot-title">
+          <span>${mediaLabelIcon(sDef.media)}</span>
+          <span>${esc(sDef.label)}</span>
+          <span class="pill mono ${countPillClass}">${items.length}/${sDef.max}</span>
+        </span>
+        <div class="vid-slot-actions">
+          <label class="btn-xs" style="border:1px solid var(--line);border-radius:6px;padding:3px 7px;cursor:pointer;background:var(--panel);font-weight:500">
+            Upload<input type="file" class="slot-file-in" accept="${acceptAttrForMedia(sDef.media)}" ${sDef.max > 1 ? 'multiple' : ''} hidden>
+          </label>
+          <button type="button" class="btn-soft btn-xs slot-pick-btn">From Studio</button>
+          <button type="button" class="btn-xs slot-url-toggle">URL</button>
+          ${items.length ? '<button type="button" class="btn-ghost btn-xs slot-clear-btn">Clear</button>' : ''}
+        </div>
+      </div>
+      ${limits ? `<div class="muted" style="font-size:11px;margin-top:-3px">${esc(limits)}</div>` : ''}
+      <div class="vid-url-row" ${isUrlOpen ? '' : 'hidden'}>
+        <input type="url" class="slot-url-in" placeholder="Paste https://… ${sDef.media} URL">
+        <button type="button" class="btn-xs slot-url-direct">Add Direct</button>
+        <button type="button" class="btn-soft btn-xs slot-url-mirror" title="Upload remote URL to Kie.ai via file-url-upload">Mirror to Kie</button>
+      </div>
+      <div class="vid-slot-strip ${sDef.max === 1 ? 'single' : ''}" ${items.length ? '' : 'hidden'}></div>
+    `;
+
+    ['dragenter','dragover'].forEach(evt => card.addEventListener(evt, e => {
+      e.preventDefault();
+      card.classList.add('dragover');
+    }));
+    ['dragleave','drop'].forEach(evt => card.addEventListener(evt, e => {
+      e.preventDefault();
+      card.classList.remove('dragover');
+    }));
+    card.addEventListener('drop', async e => {
+      if (e.dataTransfer?.files?.length) await addFilesToVidSlot(sDef.id, e.dataTransfer.files, sDef.media);
+    });
+
+    card.querySelector('.slot-file-in').onchange = async e => {
+      const picked = [...(e.target.files || [])];
+      e.target.value = '';
+      if (picked.length) await addFilesToVidSlot(sDef.id, picked, sDef.media);
+    };
+    card.querySelector('.slot-pick-btn').onclick = () => openAssetPicker(sDef.id, sDef.media);
+    card.querySelector('.slot-url-toggle').onclick = () => {
+      vidState.urlOpenSlot = isUrlOpen ? null : sDef.id;
+      renderVidSlots();
+    };
+    const clearBtn = card.querySelector('.slot-clear-btn');
+    if (clearBtn) clearBtn.onclick = () => { bag[sDef.id] = []; renderVidSlots(); };
+
+    const urlIn = card.querySelector('.slot-url-in');
+    card.querySelector('.slot-url-direct').onclick = async () => {
+      const u = urlIn.value.trim();
+      if (!/^https?:\/\//i.test(u)) return toast('Paste a valid http(s) URL first.', 'err');
+      vidState.urlOpenSlot = null;
+      await addAssetToVidSlot(sDef.id, { remoteUrl: u, uploadedAt: Date.now(), name: u.split('/').pop()?.split('?')[0] || 'remote-url' });
+      toast('Added URL directly to slot.', 'ok');
+    };
+    card.querySelector('.slot-url-mirror').onclick = async () => {
+      const u = urlIn.value.trim();
+      if (!/^https?:\/\//i.test(u)) return toast('Paste a valid http(s) URL first.', 'err');
+      await whileUploading(async () => {
+        try {
+          toast('Mirroring URL to Kie.ai via file-url-upload…', '', 2200);
+          const mirrored = await uploadUrlToKie(u, u.split('/').pop()?.split('?')[0] || 'remote', 'studio-video');
+          vidState.urlOpenSlot = null;
+          await addAssetToVidSlot(sDef.id, { remoteUrl: mirrored, uploadedAt: Date.now(), name: 'kie-mirrored' });
+          toast('Mirrored URL to Kie.ai and attached!', 'ok');
+        } catch (err) {
+          toast('Mirror failed: ' + err.message, 'err', 5000);
+        }
+      });
+    };
+
+    const strip = card.querySelector('.vid-slot-strip');
+    for (const it of items) {
+      const src = (await getBlobObjectUrl(it.blobId)) || it.remoteUrl;
+      if (token !== slotRenderToken) return;   // a newer render has started
+      const box = document.createElement('div');
+      box.className = `vid-slot-item is-${sDef.media === 'image' ? 'img' : sDef.media}`;
+      if (sDef.media === 'image') {
+        box.innerHTML = `
+          <img src="${esc(src)}" alt="">
+          <div class="thumb-overlay">
+            <span class="thumb-badge">${it.blobId ? 'Local' : 'URL'}</span>
+            <div class="thumb-actions">
+              <button type="button" class="thumb-btn del rm-btn">×</button>
+            </div>
+          </div>`;
+      } else {
+        const tag = sDef.media === 'video' ? 'video' : 'audio';
+        box.innerHTML = `
+          <${tag} src="${esc(src)}" controls ${tag === 'video' ? 'muted' : ''} preload="metadata"></${tag}>
+          <div class="vid-slot-meta" ${tag === 'audio' ? 'style="border-radius:6px"' : ''}>
+            <span class="vid-slot-name" title="${esc(it.name)}">${esc(it.name)}</span>
+            <span class="mono muted">${it.size ? formatBytes(it.size) : (it.blobId ? 'Local' : 'URL')}</span>
+            <button type="button" class="btn-danger btn-xs rm-btn" style="padding:1px 6px">×</button>
+          </div>`;
+      }
+      box.querySelector('.rm-btn').onclick = () => {
+        bag[sDef.id].splice(bag[sDef.id].indexOf(it), 1);
+        renderVidSlots();
+      };
+      strip.append(box);
+    }
+    cards.push(card);
+  }
+
+  if (token !== slotRenderToken) return;
+  $('vidSlotsContainer').replaceChildren(...cards);
+  validateVidLive();
+}
+
+// only models whose documentation gives a tag syntax get tag buttons
+function renderVidRefTagBar(visibleSlots) {
+  const m = getVidModel();
+  const bar = $('vidRefTagBar');
+  const tags = [];
+  for (const s of visibleSlots) {
+    const tag = m.refTags?.[s.id];
+    if (!tag) continue;
+    const count = (vidState.slots[s.id] || []).length;
+    for (let i = 1; i <= count; i++) tags.push(s.single ? tag : tag + i);
+  }
+  bar.hidden = tags.length === 0;
+  if (!tags.length) return;
+  bar.innerHTML = '<span class="muted" style="font-size:11px">Insert tag:</span>';
+  for (const tag of tags) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ref-tag-chip';
+    btn.textContent = tag;
+    btn.onclick = () => {
+      const ta = $('vidPrompt');
+      const start = ta.selectionStart ?? ta.value.length;
+      const end = ta.selectionEnd ?? ta.value.length;
+      const spacer = start > 0 && !/\s$/.test(ta.value.slice(0, start)) ? ' ' : '';
+      ta.value = ta.value.slice(0, start) + spacer + tag + ' ' + ta.value.slice(end);
+      ta.focus();
+      validateVidLive();
+    };
+    bar.append(btn);
+  }
+}
+
+/* --- VIDEO MODEL OPTIONS & LIVE VALIDATION --- */
+function renderVidModelOptions() {
+  const m = getVidModel();
+  const optsDiv = $('vidOpts');
+  optsDiv.innerHTML = '';
+  for (const opt of m.options) {
+    optsDiv.append(optionField(opt, 'vk', value => {
+      vidChosen(m.key)[opt.k] = value;
+      // Kling multi-shot is written in the storyboard, so the two are switched together
+      if (opt.k === 'multi_shots' && m.klingMultiPrompt) setVidMode(value ? 'storyboard' : 'single');
+      else validateVidLive();
+    }));
+  }
+  validateVidLive();
+}
+
+const currentShots = () => vidState.shots
+  .filter(s => s.prompt.trim())
+  .map(s => ({ prompt: s.prompt.trim(), duration: Math.max(1, parseInt(s.duration, 10) || 3) }));
+
+// what the composer holds right now, in the form the model engine reads
+function vidComposer(prompt = $('vidPrompt').value.trim()) {
+  const m = getVidModel();
+  const customId = $('vidCustomId').value.trim();
+  return {
+    chosen: vidChosen(),
+    bag: vidState.slots,
+    prompt: m.noPrompt && !customId ? '' : prompt,
+    shots: currentShots(),
+    taskId: m.needsTaskId ? $('vidTaskIdInput').value.trim() : '',
+    customId
+  };
+}
+
+
+
+function validateVidLive() {
+  const m = getVidModel();
+  const a = vidComposer();
+  const st = resolveVideo(m, a.chosen, a.bag);
+
+  paintOptions($('vidOpts'), st.view);
+  $('vidOptsWrap').hidden = !st.view.some(v => v.on);
+  $('vidActiveModelIdBadge').textContent = a.customId || (m.id ? m.id({ o: st.shown, n: st.n }) : m.t2v);
+
+  const visible = new Set(st.slots.map(s => s.id));
+  document.querySelectorAll('#vidSlotsContainer [data-slot]').forEach(card => { card.hidden = !visible.has(card.dataset.slot); });
+  $('vidSlotsWrap').hidden = st.slots.length === 0;
+  $('vidSwapFramesBtn').hidden = !(visible.has('firstFrame') && visible.has('lastFrame')
+    && (vidState.slots.firstFrame.length || vidState.slots.lastFrame.length));
+  renderVidRefTagBar(st.slots);
+
+  $('vidPromptWrap').hidden = !!m.noPrompt && !a.customId;
+  const required = !!pick(m.promptRequired, { o: st.shown, n: st.n });
+  const label = m.needsTaskId ? 'Continuation Prompt' : (m.outputType === 'audio' ? 'Audio Prompt' : 'Video Prompt');
+  $('vidPromptLabel').textContent = required ? label : `${label} (optional)`;
+
+  if (m.quotaLimit) {
+    const q = videoQuota(m, st);
+    $('vidQuotaBox').hidden = false;
+    $('vidQuotaFill').style.width = Math.min(100, Math.round((q.total / m.quotaLimit) * 100)) + '%';
+    $('vidQuotaFill').className = 'vid-quota-fill' + (q.total > m.quotaLimit ? ' over' : (q.total >= m.quotaLimit - 1 ? ' warn' : ''));
+    $('vidQuotaLabel').textContent = `${q.total} / ${m.quotaLimit} units`;
+    $('vidQuotaLabel').className = 'pill mono' + (q.total > m.quotaLimit ? ' danger' : (q.total > 0 ? ' acc' : ''));
+    $('vidQuotaSub').textContent = `Used: Images ${q.image}u · Videos ${q.video}u (max ${m.quotaLimit} units)`;
+  } else {
+    $('vidQuotaBox').hidden = true;
+  }
+
+  const max = pick(m.maxPrompt, { o: st.shown, n: st.n });
+  const len = $('vidPrompt').value.trim().length;
+  $('vidPromptCounter').textContent = max ? `${len} / ${max}` : `${len} chars`;
+
+  const warns = videoWarnings(m, a);
+  $('vidModelWarn').textContent = warns.join(' · ');
+  $('vidModelWarnBox').hidden = warns.length === 0;
+  return warns;
+}
+
+function setVidVariationCount(n) {
+  const v = Math.max(1, Math.min(4, parseInt(n, 10) || 1));
+  $('vidVarCount').value = v;
+  document.querySelectorAll('.vid-var-btn').forEach(b => b.classList.toggle('on', Number(b.dataset.vvar) === v));
+  updateVidGoLabel();
+}
+
+function updateVidGoLabel() {
+  const m = getVidModel();
+  const v = parseInt($('vidVarCount').value, 10) || 1;
+  const noun = m.outputType === 'audio' ? 'Audio' : (m.categories.includes('upscale') ? 'Upscale' : (m.key.endsWith('extend') ? 'Extend' : 'Video'));
+  $('vidGoLabel').textContent = uploadsInFlight ? 'Uploading…' : (v > 1 ? `Generate ${v}× ${noun}` : `Generate ${noun}`);
+}
+
+/* --- UNIFIED STUDIO ASSET PICKER --- */
+let assetPickerTab = 'images';
+
+function openAssetPicker(slotId, media) {
+  vidState.assetPickerTarget = { slotId, media };
+  const m = getVidModel();
+  const sDef = m.slots.find(s => s.id === slotId);
+  $('assetPickerTitle').textContent = `Pick ${media.toUpperCase()} for ${sDef ? sDef.label : slotId}`;
+  $('assetPickerSlotBadge').textContent = media.toUpperCase();
+  $('assetPickerSearch').value = '';
+  assetPickerTab = media === 'image' ? 'images' : 'videos';
+  document.querySelectorAll('#assetPickerTabs [data-atab]').forEach(b => b.classList.toggle('on', b.dataset.atab === assetPickerTab));
+  $('assetPickerModal').hidden = false;
+  renderAssetPicker();
+}
+
+async function renderAssetPicker() {
+  const grid = $('assetPickerGrid');
+  grid.innerHTML = '';
+  const q = $('assetPickerSearch').value.trim().toLowerCase();
+  const target = vidState.assetPickerTarget;
+  if (!target) return;
+
+  let count = 0;
+
+  if (assetPickerTab === 'images') {
+    for (const h of state.hist) {
+      if (q && !`${h.prompt || ''} ${h.modelName || ''}`.toLowerCase().includes(q)) continue;
+      for (let i = 0; i < (h.outputs || []).length; i++) {
+        const o = h.outputs[i];
+        const src = (await getBlobObjectUrl(o.blobId)) || o.url;
+        if (!src) continue;
+        count++;
+        const tile = document.createElement('div');
+        tile.className = 'asset-tile';
+        tile.innerHTML = `
+          <img src="${src}" loading="lazy" alt="">
+          <div class="asset-tile-body">
+            <div class="asset-tile-title">${esc(h.modelName || 'Image')}</div>
+            <div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc((h.prompt || '').slice(0, 40))}</div>
+          </div>`;
+        tile.onclick = async () => {
+          if (target.media !== 'image') return toast('This slot expects ' + target.media + ', not an image.', 'warn');
+          await addAssetToVidSlot(target.slotId, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'img'}-${i+1}.png` });
+          $('assetPickerModal').hidden = true;
+          toast('Attached image from Image History!', 'ok');
+        };
+        grid.append(tile);
+      }
+    }
+  } else if (assetPickerTab === 'chars') {
+    const m = getVidModel();
+    const sDef = m.slots.find(s => s.id === target.slotId);
+    for (const c of state.chars) {
+      if (q && !`${c.name} ${c.desc}`.toLowerCase().includes(q)) continue;
+      if (!c.refs.length) continue;
+      for (let i = 0; i < c.refs.length; i++) {
+        const r = c.refs[i];
+        const src = (await getBlobObjectUrl(r.blobId)) || r.remoteUrl;
+        if (!src) continue;
+        count++;
+        const tile = document.createElement('div');
+        tile.className = 'asset-tile';
+        tile.innerHTML = `
+          <img src="${src}" loading="lazy" alt="">
+          <div class="asset-tile-body">
+            <div class="asset-tile-title">${esc(c.name)} #${i + 1}</div>
+            <div class="row-between">
+              <span class="muted" style="font-size:10.5px">${c.refs.length} total</span>
+              ${(sDef && sDef.max > 1 && i === 0 && c.refs.length > 1) ? '<button type="button" class="btn-soft btn-xs add-all-btn">+ All</button>' : ''}
+            </div>
+          </div>`;
+        const allBtn = tile.querySelector('.add-all-btn');
+        if (allBtn) {
+          allBtn.onclick = async e => {
+            e.stopPropagation();
+            if (target.media !== 'image') return toast('This slot expects ' + target.media + '.', 'warn');
+            for (const rr of c.refs) {
+              await addAssetToVidSlot(target.slotId, { blobId: rr.blobId, remoteUrl: rr.remoteUrl, uploadedAt: rr.uploadedAt, name: rr.name || c.name + '.png' });
+            }
+            $('assetPickerModal').hidden = true;
+            toast(`Attached all ${c.refs.length} refs from "${c.name}"!`, 'ok');
+          };
+        }
+        tile.onclick = async () => {
+          if (target.media !== 'image') return toast('This slot expects ' + target.media + ', not an image.', 'warn');
+          await addAssetToVidSlot(target.slotId, { blobId: r.blobId, remoteUrl: r.remoteUrl, uploadedAt: r.uploadedAt, name: r.name || c.name + '.png' });
+          $('assetPickerModal').hidden = true;
+          toast(`Attached ref from "${c.name}"!`, 'ok');
+        };
+        grid.append(tile);
+      }
+    }
+  } else {
+    for (const h of vidState.hist) {
+      if (q && !`${h.prompt || ''} ${h.modelName || ''} ${h.taskId || ''}`.toLowerCase().includes(q)) continue;
+      for (let i = 0; i < (h.outputs || []).length; i++) {
+        const o = h.outputs[i];
+        const oMedia = o.mediaType || h.outputType || 'video';
+        if (target.media !== oMedia && !(target.media === 'audio' && oMedia === 'video')) continue;
+        const src = (await getBlobObjectUrl(o.blobId)) || o.url;
+        if (!src) continue;
+        count++;
+        const tile = document.createElement('div');
+        tile.className = 'asset-tile';
+        tile.innerHTML = `
+          ${oMedia === 'audio'
+            ? `<div style="height:95px;display:grid;place-items:center;background:var(--surface-2);font-size:26px">🔊</div>`
+            : `<video src="${src}" muted preload="metadata"></video>`}
+          <div class="asset-tile-body">
+            <div class="asset-tile-title">${esc(h.modelName || 'Media')}</div>
+            <div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc((h.prompt || h.taskId || '').slice(0, 38))}</div>
+          </div>`;
+        tile.onclick = async () => {
+          await addAssetToVidSlot(target.slotId, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'vid'}-${i+1}.${inferExt(null, o.url)}` });
+          $('assetPickerModal').hidden = true;
+          toast(`Attached ${oMedia} from Video History!`, 'ok');
+        };
+        grid.append(tile);
+      }
+    }
+  }
+
+  $('assetPickerEmpty').hidden = count > 0;
+}
+
+/* --- DUAL API PAYLOAD BUILDER & EXECUTION ENGINE --- */
+function buildVidRequest(composer, urlsBySlot) {
+  return buildVideoRequest(getVidModel(), {
+    ...composer,
+    bag: urlsBySlot,
+    extra: readExtra('vidExtra'),
+    callbackUrl: $('vidCallbackUrl').value.trim()
+  });
+}
+
+const AUDIO_EXT = ['wav','mp3','m4a','ogg','flac','aac'];
+
+async function saveVideoResult(job, results) {
+  const outputs = [];
+  for (const r of results) {
+    const type = AUDIO_EXT.includes(inferExt(null, r.url)) ? 'audio' : job.entry.outputType;
+    outputs.push({ ...(await cacheGeneratedMedia(r.url, type)), taskId: r.taskId });
+  }
+  const taskIds = [...new Set(results.map(r => r.taskId).filter(Boolean))];
+  const entry = { id: job.id.replace(/^job/, 'vhist'), createdAt: job.createdAt, ...job.entry, taskId: taskIds[0] || '', taskIds, outputs };
+  await dbPut('video_history', entry);
+  vidState.hist = [entry, ...vidState.hist.filter(h => h.id !== entry.id)].sort((a, b) => b.createdAt - a.createdAt);
+  await renderVidHistory();
+  refreshVidTaskIdPicker();
+  await updateStorageStats();
+  return entry;
+}
+
+
+async function cacheGeneratedMedia(origUrl, defaultMediaType = 'video') {
+  if (!getAutoCacheVideo()) {
+    return { url: origUrl, blobId: null, cached: false, mediaType: defaultMediaType };
+  }
+  let fetchUrl = origUrl;
+  try {
+    const dl = await api('https://api.kie.ai/api/v1/common/download-url', { url: origUrl });
+    if (typeof dl === 'string' && dl.startsWith('http')) fetchUrl = dl;
+    else if (dl && dl.url) fetchUrl = dl.url;
+  } catch {}
+
+  for (const target of [fetchUrl, origUrl]) {
+    try {
+      const r = await fetch(target);
+      if (!r.ok) continue;
+      const blob = await r.blob();
+      if (blob && blob.size > 0) {
+        const mType = blob.type?.startsWith('audio/') ? 'audio' : (blob.type?.startsWith('video/') ? 'video' : defaultMediaType);
+        const blobId = await saveBlob(blob, mType);
+        return { url: origUrl, blobId, cached: true, mediaType: mType, size: blob.size };
+      }
+    } catch {}
+  }
+  return { url: origUrl, blobId: null, cached: false, mediaType: defaultMediaType };
+}
+
+async function manualCacheOutput(h, outIdx) {
+  const o = h.outputs[outIdx];
+  if (!o || !o.url) return false;
+  toast('Downloading & caching media to IndexedDB…', '', 2500);
+  let fetchUrl = o.url;
+  try {
+    const dl = await api('https://api.kie.ai/api/v1/common/download-url', { url: o.url });
+    if (typeof dl === 'string' && dl.startsWith('http')) fetchUrl = dl;
+    else if (dl && dl.url) fetchUrl = dl.url;
+  } catch {}
+  for (const target of [fetchUrl, o.url]) {
+    try {
+      const r = await fetch(target);
+      if (!r.ok) continue;
+      const blob = await r.blob();
+      if (blob && blob.size > 0) {
+        const mType = blob.type?.startsWith('audio/') ? 'audio' : (blob.type?.startsWith('video/') ? 'video' : (h.outputType || 'video'));
+        o.blobId = await saveBlob(blob, mType);
+        o.cached = true;
+        o.size = blob.size;
+        o.mediaType = mType;
+        await dbPut('video_history', h);
+        await renderVidHistory();
+        await updateStorageStats();
+        toast(`Cached locally (${formatBytes(blob.size)})!`, 'ok');
+        return true;
+      }
+    } catch {}
+  }
+  toast('Could not cache locally (CORS or expired URL). Use Open Tab ↗ to download.', 'err', 5000);
+  return false;
+}
+
+async function runVideoGeneration() {
+  if (uploadsInFlight || videoRunning) return;
+  const m = getVidModel();
+  if (!getKey()) {
+    toast('Save your Kie.ai API key first.', 'err');
+    openSettingsModal('key');
+    return;
+  }
+
+  const composer = vidComposer();
+  const st = resolveVideo(m, composer.chosen, composer.bag);
+  // Kling multi-shot sends the shots themselves; other models get the storyboard as prompt text
+  if (!composer.prompt && !st.shown.multi_shots && !m.noPrompt && vidState.vidMode === 'storyboard') {
+    composer.prompt = compileStoryboardText();
+  }
+  if (pick(m.promptRequired, { o: st.shown, n: st.n }) && !composer.prompt && !composer.customId) {
+    toast('Write a prompt first.', 'err');
+    $('vidPrompt').focus();
+    return;
+  }
+  const warns = videoWarnings(m, composer).filter(w => !w.startsWith('Note:'));
+  if (warns.length) return toast(warns[0], 'err');
+
+  // read everything before the first await, so switching model meanwhile changes nothing
+  let extra, callbackUrl;
+  try {
+    extra = readExtra('vidExtra');
+    callbackUrl = $('vidCallbackUrl').value.trim();
+  } catch (e) {
+    return toast('Extra JSON: ' + e.message, 'err');
+  }
+  const snapshot = { ...composer, chosen: { ...composer.chosen }, extra, callbackUrl };
+  const files = st.slots.map(s => ({ slot: s, items: [...(composer.bag[s.id] || [])] }));
+  const extraJson = $('vidExtra').value.trim();
+  const category = vidState.category;
+
+  const count = Math.max(1, Math.min(4, parseInt($('vidVarCount').value, 10) || 1));
+  setVidVariationCount(count);
+
+  videoRunning = true;
+  syncGoButtons();
+  $('vidJobBanner').hidden = false;
+  $('vidCancelPollBtn').hidden = false;
+  $('vidStageScroll').scrollTo({ top: 0, behavior: 'smooth' });
+  $('vidJobStatusSub').textContent = `${m.name}${count > 1 ? ` · ${count}× parallel` : ''}`;
+  vidState.pollingAbort = false;
+  const start = Date.now();
+  $('vidStatusTimer').textContent = '0s';
+  const timerId = setInterval(() => {
+    $('vidStatusTimer').textContent = `${Math.floor((Date.now() - start) / 1000)}s`;
+  }, 1000);
+
+  try {
+    if (!snapshot.customId) {
+      for (const { slot, items } of files) await checkFiles(items, slot.types, slot.maxMB, slot.label, m.name);
+    }
+    const urls = {};
+    for (const { slot, items } of files) {
+      urls[slot.id] = [];
+      for (let i = 0; i < items.length; i++) {
+        $('vidJobStatusText').textContent = `Preparing ${slot.label} (${i + 1}/${items.length})…`;
+        urls[slot.id].push(await ensureFreshRemoteUrl(items[i], null));
+      }
+    }
+    if (vidState.pollingAbort) throw new Error('Stopped before the task was created.');
+
+    const req = buildVideoRequest(m, { ...snapshot, bag: urls });
+    $('vidJobStatusText').textContent = count > 1
+      ? `Launching ${count} parallel jobs on ${req.modelId}…`
+      : `Submitting task to ${req.modelId}…`;
+
+    const job = {
+      id: uid('job'), studio: 'video', createdAt: Date.now(), taskIds: [], ready: [],
+      entry: {
+        modelKey: m.key, modelId: req.modelId, modelName: m.name, category,
+        apiType: 'jobs', outputType: m.outputType || 'video',
+        variations: count > 1 ? count : 1, prompt: snapshot.prompt,
+        options: st.shown, extraJson, sourceTaskId: snapshot.taskId
+      }
+    };
+    const res = await runJob(job, {
+      body: req.body,
+      count,
+      foreground: true,
+      onTick: (stateName, done) => {
+        $('vidJobStatusText').textContent = stateName === 'saving'
+          ? (getAutoCacheVideo() ? 'Saving output file(s)…' : 'Saving output link(s)…')
+          : (count > 1 ? `Jobs: ${done}/${count} done (${stateName})…` : `Rendering (${stateName})…`);
+      }
+    });
+
+    const anyUncached = res.outputs.some(o => !o.cached);
+    const errNote = res.errors.length ? ` (${res.errors.length} failed: ${res.errors[0]})` : '';
+    toast(
+      anyUncached
+        ? `Done! Saved ${res.outputs.length} output(s)${errNote} (remote URL; click Cache Locally to store offline).`
+        : `Done! Saved ${res.outputs.length} ${m.outputType || 'video'}(s) locally to IndexedDB${errNote}.`,
+      res.errors.length ? 'warn' : 'ok',
+      4500
+    );
+  } catch (err) {
+    const hint = /processing/i.test(err.message) ? ' Try again in a few minutes.' : '';
+    toast(err.message + hint, 'err', 7000);
+  } finally {
+    clearInterval(timerId);
+    videoRunning = false;
+    syncGoButtons();
+    $('vidCancelPollBtn').hidden = true;
+    $('vidJobBanner').hidden = true;
+  }
+}
+

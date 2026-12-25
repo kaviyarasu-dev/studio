@@ -1,0 +1,1021 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kie Studio v9 — Image & Video Studio</title>
+<link rel="stylesheet" href="css/base.css?v=1">
+<link rel="stylesheet" href="css/layout.css?v=1">
+<link rel="stylesheet" href="css/gallery.css?v=1">
+<link rel="stylesheet" href="css/modals.css?v=1">
+<link rel="stylesheet" href="css/video.css?v=1">
+</head>
+<body>
+<div class="app-shell">
+  <!-- TOP HEADER -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:17px;height:17px"><path d="M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9L12 3z"/><path d="M19 3v4"/><path d="M21 5h-4"/></svg>
+      </div>
+      <div class="brand-title">
+        <span>Kie Studio</span>
+        <span class="pill acc">v9</span>
+      </div>
+      <div class="studio-switch" role="tablist" aria-label="Studio selector">
+        <button type="button" class="studio-btn on" data-studio="image">🖼 Image Studio</button>
+        <button type="button" class="studio-btn" data-studio="video">🎬 Video Studio</button>
+      </div>
+    </div>
+
+    <nav class="mode-switch" id="imgModeSwitch" aria-label="Image workspace mode">
+      <button type="button" class="mode-btn on" data-mode="simple">Simple</button>
+      <button type="button" class="mode-btn" data-mode="character">Character Sheet</button>
+      <button type="button" class="mode-btn" data-mode="scene">Scene Frames</button>
+    </nav>
+
+    <nav class="mode-switch" id="vidModeSwitch" aria-label="Video workspace mode" hidden>
+      <button type="button" class="mode-btn on" data-vmode="single">Single Shot</button>
+      <button type="button" class="mode-btn" data-vmode="storyboard">Multi-Shot Storyboard</button>
+    </nav>
+
+    <div class="topbar-right">
+      <button type="button" id="creditBtn" class="credit-pill" title="Click to refresh Kie.ai credits">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M14.5 9a2.5 2.5 0 0 0-5 0c0 2 5 1.5 5 4a2.5 2.5 0 0 1-5 0"/><path d="M12 6.5v11"/></svg>
+        <span id="creditVal" class="mono">Credits</span>
+      </button>
+
+      <button type="button" id="openSettingsBtn" class="settings-trigger" title="API Keys, Backup & Storage">
+        <span class="key-dots">
+          <span id="dotKie" class="dot off" title="Kie.ai Key"></span>
+          <span id="dotAnthropic" class="dot off" title="Anthropic Key"></span>
+        </span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
+
+      <button type="button" id="themeToggleBtn" class="btn-icon" title="Switch Light / Dark theme" aria-label="Toggle theme"></button>
+    </div>
+  </header>
+
+  <!-- MAIN SPLIT WORKSPACE -->
+  <div class="workspace" id="imgWorkspace">
+    <!-- LEFT COMPOSER SIDEBAR -->
+    <aside class="composer">
+      <div class="composer-scroll">
+        <!-- 1. ACTIVE MODEL CARD -->
+        <div>
+          <div class="block-label">
+            <span class="block-title">Model</span>
+            <span id="activeModelCatLabel" class="muted"></span>
+          </div>
+          <button type="button" id="openModelPickerBtn" class="model-trigger">
+            <div class="model-trigger-top">
+              <span class="model-trigger-name">
+                <span id="activeModelName">Nano Banana 3</span>
+              </span>
+              <span class="row" style="gap:5px">
+                <span class="kbd">⌘K</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;color:var(--muted)"><path d="M6 9l6 6 6-6"/></svg>
+              </span>
+            </div>
+            <div id="activeModelDesc" class="model-trigger-desc"></div>
+            <div id="activeModelBadges" class="model-trigger-badges"></div>
+          </button>
+        </div>
+
+        <!-- 2A. CHARACTER SHEET PANEL -->
+        <div id="charPanel" class="sub-card" hidden>
+          <div class="block-label" style="margin:0">
+            <span class="block-title">Character Sheet</span>
+            <div class="row" style="gap:5px">
+              <button type="button" id="newCharBtn" class="btn-xs">+ New</button>
+              <button type="button" id="saveCharMetaBtn" class="btn-soft btn-xs">Save Info</button>
+              <button type="button" id="delCharBtn" class="btn-danger btn-xs">Delete</button>
+            </div>
+          </div>
+
+          <div class="char-select-row">
+            <select id="charManageSelect" aria-label="Select character"></select>
+          </div>
+
+          <div class="field">
+            <label for="charName">Character Name</label>
+            <input id="charName" type="text" placeholder="e.g. Aravind (Hero)">
+          </div>
+
+          <div class="field">
+            <div class="row-between">
+              <label for="charDesc">Appearance Notes (injected into Scene prompts)</label>
+              <span class="row" style="gap:4px">
+                <button type="button" id="aiUndoCharDesc" class="btn-xs" hidden>Undo</button>
+                <button type="button" id="aiBtnCharDesc" class="btn-ai btn-xs">✨ Enhance</button>
+              </span>
+            </div>
+            <input id="charDesc" type="text" placeholder="e.g. curly dark hair, mustache, black hoodie over white tee">
+          </div>
+
+          <div>
+            <div class="row-between" style="margin-bottom:6px">
+              <span class="block-title">Saved Refs (<span id="charRefCount">0</span>)</span>
+              <label class="btn-xs" style="border:1px solid var(--line);border-radius:6px;padding:3px 8px;cursor:pointer;background:var(--panel);font-weight:500">
+                + Upload Ref<input id="charRefUpload" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+              </label>
+            </div>
+            <div id="charRefsGrid" class="thumb-strip"></div>
+            <div id="charRefsEmpty" class="muted" hidden>No refs yet. Upload above or generate below to auto-save into this character.</div>
+          </div>
+        </div>
+
+        <!-- 2B. SCENE MULTI-CHARACTER PANEL -->
+        <div id="sceneCharPanel" class="sub-card" hidden>
+          <div class="row-between">
+            <span class="block-title">Scene Characters (Multi-Char)</span>
+            <span id="sceneCharCountPill" class="pill">0 selected</span>
+          </div>
+          <div id="sceneCharList" class="scene-char-grid"></div>
+          <div id="sceneCharSummary" class="muted">Select characters to attach their references &amp; appearance notes.</div>
+        </div>
+
+        <!-- 3. PROMPT(S) -->
+        <div>
+          <div class="block-label">
+            <label id="promptLabel" for="prompt" class="block-title" style="cursor:pointer">Prompt</label>
+            <span class="row" style="gap:4px">
+              <button type="button" id="aiUndoPrompt" class="btn-xs" hidden>Undo</button>
+              <button type="button" id="aiBtnPrompt" class="btn-ai btn-xs">✨ Enhance</button>
+            </span>
+          </div>
+          <div class="prompt-box">
+            <textarea id="prompt" rows="4" placeholder="Describe the image to generate or edit…"></textarea>
+            <span id="promptCounter" class="prompt-foot mono">0 chars</span>
+          </div>
+        </div>
+
+        <div id="endPromptWrap" hidden>
+          <div class="block-label">
+            <label for="endPrompt" class="block-title" style="cursor:pointer">End Frame Prompt (optional chain)</label>
+            <span class="row" style="gap:4px">
+              <button type="button" id="aiUndoEndPrompt" class="btn-xs" hidden>Undo</button>
+              <button type="button" id="aiBtnEndPrompt" class="btn-ai btn-xs">✨ Enhance</button>
+            </span>
+          </div>
+          <textarea id="endPrompt" rows="2" placeholder="What changes by the end of the shot? Chains Start Frame output automatically…"></textarea>
+        </div>
+
+        <!-- 4. REFERENCES (DROP / PASTE / UPLOAD) -->
+        <div id="refsSection">
+          <div class="block-label">
+            <span class="block-title">
+              Reference Images
+              <span id="limitsPill" class="pill mono">0 / 14</span>
+            </span>
+            <button type="button" id="clearRefsBtn" class="btn-ghost btn-xs" hidden>Clear (<span id="refCount">0</span>)</button>
+          </div>
+
+          <label id="refDropzone" class="dropzone">
+            <div class="dropzone-text">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;color:var(--acc)"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span><strong>Upload</strong> or drop images</span>
+            </div>
+            <span class="dropzone-sub">or paste <span class="kbd">Ctrl+V</span></span>
+            <input id="files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          </label>
+          <div id="refs" class="thumb-strip" hidden></div>
+        </div>
+
+        <!-- 5. MODEL OPTIONS -->
+        <div id="optsWrap">
+          <div class="block-label">
+            <span class="block-title">Model Options</span>
+            <span id="activeModelIdBadge" class="muted mono" style="font-size:11px"></span>
+          </div>
+          <div id="opts" class="opts-grid"></div>
+        </div>
+
+        <!-- 6. ADVANCED -->
+        <details class="adv-box">
+          <summary>
+            <span>Advanced: Custom Model ID, Extra JSON &amp; Payload</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><path d="M6 9l6 6 6-6"/></svg>
+          </summary>
+          <div class="opts-grid">
+            <div class="field span-2">
+              <label for="customId">Custom Model ID (overrides selected model)</label>
+              <input id="customId" type="text" placeholder="e.g. nano-banana-3 or vendor/model-id">
+            </div>
+            <div class="field span-2">
+              <label for="customRefField">Custom Ref Field Name (optional)</label>
+              <input id="customRefField" type="text" placeholder="e.g. image_input / input_urls / image_url">
+            </div>
+            <div class="field span-2">
+              <label for="extra">Extra input JSON (merged into task input)</label>
+              <textarea id="extra" rows="2" placeholder='{"nsfw_checker": true}'></textarea>
+            </div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button type="button" id="previewPayloadBtn" class="btn-sm">Preview API Payload</button>
+          </div>
+          <pre id="payloadPreview" class="code-box" hidden></pre>
+        </details>
+      </div>
+
+      <!-- STICKY GENERATE FOOTER -->
+      <div class="composer-footer">
+        <div id="modelWarnBox" class="warn-banner" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;flex-shrink:0;margin-top:1px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span id="modelWarn"></span>
+        </div>
+
+        <div class="gen-row">
+          <div class="var-seg" title="Number of parallel variations">
+            <button type="button" class="var-seg-btn on" data-var="1">1×</button>
+            <button type="button" class="var-seg-btn" data-var="2">2×</button>
+            <button type="button" class="var-seg-btn" data-var="4">4×</button>
+            <input id="varCount" class="var-custom-input mono" type="number" min="1" max="8" value="1" title="Custom count (1–8)" aria-label="Variation count">
+          </div>
+
+          <button type="button" id="go" class="btn-primary btn-generate">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.8 5.4L19 10.2l-5.2 1.8L12 17.5l-1.8-5.5L5 10.2l5.2-1.8L12 3z"/></svg>
+            <span id="goLabel">Generate</span>
+            <span class="kbd">⌘↵</span>
+          </button>
+
+          <button type="button" id="cancelPollBtn" class="btn-danger" style="height:40px" hidden>Stop</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT WORKSPACE: GALLERY & LIVE STAGE -->
+    <main class="stage">
+      <div class="stage-toolbar">
+        <div class="row" style="flex:1 1 auto;min-width:0">
+          <div class="stage-search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input id="histSearch" type="search" placeholder="Search prompts or models…">
+          </div>
+
+          <div class="filter-pills" id="histFilters">
+            <button type="button" class="filter-pill on" data-filter="all">All <span id="histCount" class="mono">0</span></button>
+            <button type="button" class="filter-pill" data-filter="simple">Simple</button>
+            <button type="button" class="filter-pill" data-filter="character">Character</button>
+            <button type="button" class="filter-pill" data-filter="scene">Scene</button>
+            <button type="button" class="filter-pill" data-filter="multi">Multi / Layers</button>
+          </div>
+        </div>
+
+        <div class="row" style="gap:6px">
+          <button type="button" id="densityBtn" class="btn-sm" title="Toggle gallery density">Compact</button>
+          <button type="button" id="selectAllHistBtn" class="btn-sm">Select All</button>
+          <button type="button" id="zipSelectedBtn" class="btn-soft btn-sm" hidden>ZIP Selected</button>
+          <button type="button" id="zipAllBtn" class="btn-sm" title="Download all history images as ZIP">ZIP All</button>
+          <button type="button" id="clearHistBtn" class="btn-danger btn-sm" title="Clear all history">Clear</button>
+        </div>
+      </div>
+
+      <div class="stage-scroll" id="stageScroll">
+        <!-- LIVE GENERATION JOB BANNER -->
+        <div id="jobBanner" class="job-banner" hidden>
+          <div class="job-left">
+            <div class="spinner" aria-hidden="true"></div>
+            <div style="min-width:0">
+              <div id="jobStatusText" class="job-title">Generating…</div>
+              <div id="jobStatusSub" class="job-sub mono"></div>
+            </div>
+          </div>
+          <div class="row">
+            <span id="statusTimer" class="pill mono">0s</span>
+            <button type="button" id="bannerStopBtn" class="btn-danger btn-sm">Stop Polling</button>
+          </div>
+        </div>
+
+        <!-- HISTORY GALLERY -->
+        <div id="history" class="gallery-grid"></div>
+
+        <!-- EMPTY STATE -->
+        <div id="emptyStage" class="empty-stage" hidden>
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:28px;height:28px"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+          </div>
+          <h2 id="emptyTitle">Ready to create</h2>
+          <p id="emptyDesc">Pick a model (<span class="kbd">⌘K</span>), drop or paste (<span class="kbd">Ctrl+V</span>) reference images on the left, and hit <span class="kbd">⌘↵</span> to generate. Everything saves locally in IndexedDB.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- VIDEO STUDIO SPLIT WORKSPACE -->
+  <div class="workspace" id="vidWorkspace" hidden>
+    <!-- LEFT VIDEO COMPOSER SIDEBAR -->
+    <aside class="composer">
+      <div class="composer-scroll">
+        <!-- 1. ACTIVE VIDEO MODEL CARD -->
+        <div>
+          <div class="block-label">
+            <span class="block-title">Video / Audio Model</span>
+            <span id="vidActiveCatLabel" class="muted"></span>
+          </div>
+          <button type="button" id="vidOpenModelPickerBtn" class="model-trigger">
+            <div class="model-trigger-top">
+              <span class="model-trigger-name">
+                <span id="vidActiveModelName">Google Veo 3.1</span>
+              </span>
+              <span class="row" style="gap:5px">
+                <span class="kbd">⌘K</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;color:var(--muted)"><path d="M6 9l6 6 6-6"/></svg>
+              </span>
+            </div>
+            <div id="vidActiveModelDesc" class="model-trigger-desc"></div>
+            <div id="vidActiveModelBadges" class="model-trigger-badges"></div>
+          </button>
+        </div>
+
+        <!-- 2. TASK ID PICKER (FOR EXTEND & TASK-BASED UPSCALE) -->
+        <div id="vidTaskIdBlock" class="sub-card" hidden>
+          <div class="row-between">
+            <span class="block-title">Source Task ID (Required)</span>
+            <span class="pill acc">Native Extend / Upscale</span>
+          </div>
+          <div class="field">
+            <label for="vidTaskIdPicker">Pick from Video History</label>
+            <select id="vidTaskIdPicker">
+              <option value="">-- Select a previous task --</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="vidTaskIdInput">Or Paste Kie.ai Task ID</label>
+            <input id="vidTaskIdInput" type="text" class="mono" placeholder="e.g. task_veo_1234567890">
+          </div>
+        </div>
+
+        <!-- 3. MULTI-SHOT STORYBOARD BUILDER -->
+        <div id="vidStoryboardBlock" class="sub-card" hidden>
+          <div class="row-between">
+            <span class="block-title">Multi-Shot Storyboard</span>
+            <div class="row" style="gap:5px">
+              <button type="button" id="vidAddShotBtn" class="btn-soft btn-xs">+ Add Shot</button>
+              <button type="button" id="vidSyncShotsBtn" class="btn-xs" title="Compile shots into the prompt box">Apply to Prompt</button>
+            </div>
+          </div>
+          <div id="vidShotList" class="shot-list"></div>
+          <div class="muted" id="vidShotSummary">Build timed multi-shot sequences. Automatically formats for Kling multi-shot or timestamped Veo/Seedance prompts.</div>
+        </div>
+
+        <!-- 4. VIDEO PROMPT -->
+        <div id="vidPromptWrap">
+          <div class="block-label">
+            <label id="vidPromptLabel" for="vidPrompt" class="block-title" style="cursor:pointer">Video Prompt</label>
+            <span class="row" style="gap:4px">
+              <button type="button" id="aiUndoVidPrompt" class="btn-xs" hidden>Undo</button>
+              <button type="button" id="aiBtnVidPrompt" class="btn-ai btn-xs">✨ Enhance</button>
+            </span>
+          </div>
+          <div class="prompt-box">
+            <textarea id="vidPrompt" rows="4" placeholder="Describe subject action, camera movement, lighting, pacing, and sound/dialogue cues…"></textarea>
+            <span id="vidPromptCounter" class="prompt-foot mono">0 chars</span>
+          </div>
+          <div id="vidRefTagBar" class="ref-tag-bar" hidden></div>
+        </div>
+
+        <!-- 5. GEMINI OMNI / MULTIMODAL QUOTA METER -->
+        <div id="vidQuotaBox" class="vid-quota-box" hidden>
+          <div class="row-between">
+            <span class="block-title">Multimodal Reference Budget</span>
+            <span id="vidQuotaLabel" class="pill mono">0 / 7 units</span>
+          </div>
+          <div class="vid-quota-track"><div id="vidQuotaFill" class="vid-quota-fill" style="width:0%"></div></div>
+          <div id="vidQuotaSub" class="muted">Images = 1 unit · Videos = 2 units · Audio = 1 unit (max 7 total)</div>
+        </div>
+
+        <!-- 6. DYNAMIC MEDIA INPUT SLOTS -->
+        <div id="vidSlotsWrap">
+          <div class="block-label">
+            <span class="block-title">Media Inputs</span>
+            <button type="button" id="vidSwapFramesBtn" class="btn-ghost btn-xs" hidden title="Swap First Frame & Last Frame">⇄ Swap First / Last</button>
+          </div>
+          <div id="vidSlotsContainer" class="vid-slots-stack"></div>
+        </div>
+
+        <!-- 7. MODEL OPTIONS -->
+        <div id="vidOptsWrap">
+          <div class="block-label">
+            <span class="block-title">Model Options</span>
+            <span id="vidActiveModelIdBadge" class="muted mono" style="font-size:11px"></span>
+          </div>
+          <div id="vidOpts" class="opts-grid"></div>
+        </div>
+
+        <!-- 8. ADVANCED OVERRIDES -->
+        <details class="adv-box">
+          <summary>
+            <span>Advanced: Custom Model ID, Extra JSON &amp; Payload</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><path d="M6 9l6 6 6-6"/></svg>
+          </summary>
+          <div class="opts-grid">
+            <div class="field span-2">
+              <label for="vidCustomId">Custom Model ID (overrides selected model)</label>
+              <input id="vidCustomId" type="text" placeholder="e.g. vendor/model-id">
+            </div>
+            <div class="field span-2">
+              <label for="vidCallbackUrl">Webhook Callback URL (optional)</label>
+              <input id="vidCallbackUrl" type="url" placeholder="https://your-server.com/kie-webhook">
+            </div>
+            <div class="field span-2">
+              <label for="vidExtra">Extra JSON (merged into task input / body)</label>
+              <textarea id="vidExtra" rows="2" placeholder='{"watermark": "", "fps": 24}'></textarea>
+            </div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button type="button" id="vidPreviewPayloadBtn" class="btn-sm">Preview API Payload</button>
+          </div>
+          <pre id="vidPayloadPreview" class="code-box" hidden></pre>
+        </details>
+      </div>
+
+      <!-- STICKY VIDEO GENERATE FOOTER -->
+      <div class="composer-footer">
+        <div id="vidModelWarnBox" class="warn-banner" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;flex-shrink:0;margin-top:1px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span id="vidModelWarn"></span>
+        </div>
+
+        <div class="gen-row">
+          <div class="var-seg" title="Parallel video generations">
+            <button type="button" class="var-seg-btn vid-var-btn on" data-vvar="1">1×</button>
+            <button type="button" class="var-seg-btn vid-var-btn" data-vvar="2">2×</button>
+            <button type="button" class="var-seg-btn vid-var-btn" data-vvar="4">4×</button>
+            <input id="vidVarCount" class="var-custom-input mono" type="number" min="1" max="4" value="1" title="Custom count (1–4)" aria-label="Video variation count">
+          </div>
+
+          <button type="button" id="vidGo" class="btn-primary btn-generate">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span id="vidGoLabel">Generate Video</span>
+            <span class="kbd">⌘↵</span>
+          </button>
+
+          <button type="button" id="vidCancelPollBtn" class="btn-danger" style="height:40px" hidden>Stop</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT VIDEO STAGE / GALLERY -->
+    <main class="stage">
+      <div class="stage-toolbar">
+        <div class="row" style="flex:1 1 auto;min-width:0">
+          <div class="stage-search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input id="vidHistSearch" type="search" placeholder="Search prompts, models or taskId…">
+          </div>
+
+          <div class="filter-pills" id="vidHistFilters">
+            <button type="button" class="filter-pill on" data-vfilter="all">All <span id="vidHistCount" class="mono">0</span></button>
+            <button type="button" class="filter-pill" data-vfilter="video">Videos</button>
+            <button type="button" class="filter-pill" data-vfilter="audio">Audio</button>
+            <button type="button" class="filter-pill" data-vfilter="extendable">Extendable</button>
+            <button type="button" class="filter-pill" data-vfilter="cached">Cached</button>
+          </div>
+        </div>
+
+        <div class="row" style="gap:6px">
+          <button type="button" id="vidDensityBtn" class="btn-sm" title="Toggle gallery density">Compact</button>
+          <button type="button" id="vidSelectAllBtn" class="btn-sm">Select All</button>
+          <button type="button" id="vidZipSelectedBtn" class="btn-soft btn-sm" hidden>ZIP Selected</button>
+          <button type="button" id="vidZipAllBtn" class="btn-sm" title="Download all video history as ZIP">ZIP All</button>
+          <button type="button" id="vidClearHistBtn" class="btn-danger btn-sm" title="Clear all video history">Clear</button>
+        </div>
+      </div>
+
+      <div class="stage-scroll" id="vidStageScroll">
+        <!-- LIVE VIDEO JOB BANNER -->
+        <div id="vidJobBanner" class="job-banner" hidden>
+          <div class="job-left">
+            <div class="spinner" aria-hidden="true"></div>
+            <div style="min-width:0">
+              <div id="vidJobStatusText" class="job-title">Generating video…</div>
+              <div id="vidJobStatusSub" class="job-sub mono"></div>
+            </div>
+          </div>
+          <div class="row">
+            <span id="vidStatusTimer" class="pill mono">0s</span>
+            <button type="button" id="vidBannerStopBtn" class="btn-danger btn-sm">Stop Polling</button>
+          </div>
+        </div>
+
+        <!-- VIDEO HISTORY GALLERY -->
+        <div id="vidHistory" class="gallery-grid"></div>
+
+        <!-- EMPTY STATE -->
+        <div id="vidEmptyStage" class="empty-stage" hidden>
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:28px;height:28px"><rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 15 12 10 15 10 9"/></svg>
+          </div>
+          <h2 id="vidEmptyTitle">Ready for Video &amp; Audio</h2>
+          <p id="vidEmptyDesc">Choose from 40 active Kie.ai Video, Avatar, Upscale &amp; Seed Audio 1.5 models (<span class="kbd">⌘K</span>), upload media or pull images directly from Image Studio &amp; Saved Characters, and press <span class="kbd">⌘↵</span>.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- =========================
+     MODAL 1: SEARCHABLE MODEL PICKER
+     ========================= -->
+<div id="modelPickerModal" class="modal-backdrop" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-head-title">
+        <span>Choose Model</span>
+        <span id="pickerResultCount" class="pill mono">30</span>
+      </div>
+      <button type="button" id="modelPickerClose" class="btn-sm">Close <span class="kbd">Esc</span></button>
+    </div>
+    <div class="modal-body">
+      <div class="picker-search-bar">
+        <input id="modelSearchInput" type="search" placeholder="Search by model name, ID, or capability (e.g. mask, 4K, transparent, upscale, layers)…">
+      </div>
+      <div id="pickerCatTabs" class="picker-tabs"></div>
+      <div id="pickerModelGrid" class="picker-grid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- =========================
+     MODAL 2: IN-APP LIGHTBOX & CHAINING
+     ========================= -->
+<div id="lightboxModal" class="modal-backdrop" hidden>
+  <div class="modal xl">
+    <div class="modal-head">
+      <div class="modal-head-title">
+        <span id="lbModelTitle">Image Inspector</span>
+        <span id="lbCacheBadge" class="pill"></span>
+        <span id="lbDimBadge" class="pill mono" hidden></span>
+      </div>
+      <div class="row">
+        <a id="lbOpenRaw" class="btn-sm" style="text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:5px 9px;color:var(--ink-2);font-size:12px" target="_blank" rel="noopener">Open Tab ↗</a>
+        <button type="button" id="lbCloseBtn" class="btn-sm">Close <span class="kbd">Esc</span></button>
+      </div>
+    </div>
+    <div class="lightbox-layout">
+      <div class="lightbox-canvas">
+        <button type="button" id="lbPrevBtn" class="lb-nav lb-prev" title="Previous image (←)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <img id="lbImg" alt="Full preview">
+        <button type="button" id="lbNextBtn" class="lb-nav lb-next" title="Next image (→)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+        <div id="lbCounter" class="lb-counter mono">1 / 1</div>
+      </div>
+
+      <aside class="lightbox-side">
+        <div>
+          <div class="row-between" style="margin-bottom:5px">
+            <span class="lb-section-title" style="margin:0">Prompt</span>
+            <button type="button" id="lbCopyPromptBtn" class="btn-xs">Copy</button>
+          </div>
+          <div id="lbPrompt" class="lb-prompt-box"></div>
+        </div>
+
+        <div id="lbEndPromptWrap" hidden>
+          <div class="lb-section-title">End Frame Prompt</div>
+          <div id="lbEndPrompt" class="lb-prompt-box"></div>
+        </div>
+
+        <div>
+          <div class="lb-section-title">Generation Details</div>
+          <div id="lbMetaPills" class="lb-kv-grid"></div>
+        </div>
+
+        <div>
+          <div class="lb-section-title">Quick Actions</div>
+          <div class="lb-actions-grid">
+            <button type="button" id="lbDownloadBtn" class="btn-primary btn-sm">↓ Download</button>
+            <button type="button" id="lbUseRefBtn" class="btn-soft btn-sm">+ Use as Ref</button>
+            <button type="button" id="lbAddCharBtn" class="btn-sm">+ Add to Char</button>
+            <button type="button" id="lbMaskBtn" class="btn-sm">Paint Mask</button>
+            <button type="button" id="lbRerunBtn" class="btn-sm" style="grid-column:span 2">Load Settings into Composer</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="lb-section-title">1-Click Workflow Chain</div>
+          <div class="lb-chain-list">
+            <button type="button" id="lbChainUpscale" class="btn-sm" style="justify-content:space-between">
+              <span>Send to Upscale (Nano Banana 3 · 4K)</span><span>→</span>
+            </button>
+            <button type="button" id="lbChainRmbg" class="btn-sm" style="justify-content:space-between">
+              <span>Send to Remove Background</span><span>→</span>
+            </button>
+            <button type="button" id="lbChainLayers" class="btn-sm" style="justify-content:space-between">
+              <span>Send to Layer Decomposition</span><span>→</span>
+            </button>
+            <button type="button" id="lbInspectLayersBtn" class="btn-soft btn-sm" style="justify-content:space-between" hidden>
+              <span>Open Layer Inspector</span><span>→</span>
+            </button>
+            <button type="button" id="lbSendVidFirst" class="btn-soft btn-sm" style="justify-content:space-between">
+              <span>🎬 Animate as Video First Frame</span><span>→</span>
+            </button>
+            <button type="button" id="lbSendVidLast" class="btn-sm" style="justify-content:space-between">
+              <span>🎬 Send as Video Last Frame</span><span>→</span>
+            </button>
+            <button type="button" id="lbSendVidRef" class="btn-sm" style="justify-content:space-between">
+              <span>🎬 Add to Video Reference Images</span><span>→</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- =========================
+     MODAL 3: VISUAL CHARACTER PICKER
+     ========================= -->
+<div id="charPickerModal" class="modal-backdrop" hidden>
+  <div class="modal sm">
+    <div class="modal-head">
+      <div class="modal-head-title">Add Image to Character</div>
+      <button type="button" id="charPickerClose" class="btn-sm">Close</button>
+    </div>
+    <div class="modal-body">
+      <div id="charPickerGrid" class="char-picker-grid"></div>
+      <div id="charPickerEmpty" class="muted" hidden>No characters saved yet. Create one right below:</div>
+      <div class="settings-group" style="margin-top:4px">
+        <div class="block-title">Quick Create New Character</div>
+        <div class="row">
+          <input id="quickCharName" type="text" placeholder="Character name (e.g. Hero v2)" style="flex:1 1 180px">
+          <button type="button" id="quickCharCreateBtn" class="btn-primary btn-sm">Create &amp; Add</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- =========================
+     MODAL 4: SETTINGS, KEYS & BACKUP
+     ========================= -->
+<div id="settingsModal" class="modal-backdrop" hidden>
+  <div class="modal sm">
+    <div class="modal-head">
+      <div class="modal-head-title">Studio Settings &amp; Storage</div>
+      <button type="button" id="settingsCloseBtn" class="btn-sm">Close <span class="kbd">Esc</span></button>
+    </div>
+    <div class="modal-body">
+      <div class="settings-group">
+        <div class="row-between">
+          <span class="block-title">Kie.ai API Key</span>
+          <span id="settingsKieStatus" class="pill"></span>
+        </div>
+        <div class="input-group">
+          <input id="key" type="password" placeholder="Paste your kie.ai API key">
+          <button type="button" id="toggleKieVis" class="btn-sm" title="Show/hide key">Show</button>
+          <button type="button" id="saveKey" class="btn-primary btn-sm">Save</button>
+        </div>
+        <div class="row-between">
+          <span id="creditOut" class="muted mono"></span>
+          <button type="button" id="credit" class="btn-soft btn-xs">Check Credits</button>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="row-between">
+          <span class="block-title">Anthropic API Key (Prompt Enhance)</span>
+          <span class="muted mono" style="font-size:11px">claude-sonnet-5-6 · effort: low</span>
+        </div>
+        <div class="input-group">
+          <input id="anthropicKey" type="password" placeholder="Paste your Anthropic API key (sk-ant-...)">
+          <button type="button" id="toggleAntVis" class="btn-sm" title="Show/hide key">Show</button>
+          <button type="button" id="saveAnthropicKey" class="btn-primary btn-sm">Save</button>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="block-title">Local Storage &amp; Video Cache (IndexedDB)</div>
+        <div id="storageStats" class="muted">Initializing IndexedDB…</div>
+        <div class="storage-grid">
+          <div class="storage-stat">
+            <span class="storage-stat-label">Images</span>
+            <span id="statImgMb" class="storage-stat-val mono">0.00 MB</span>
+            <span id="statImgCnt" class="storage-stat-sub">0 cached</span>
+          </div>
+          <div class="storage-stat">
+            <span class="storage-stat-label">Videos</span>
+            <span id="statVidMb" class="storage-stat-val mono">0.00 MB</span>
+            <span id="statVidCnt" class="storage-stat-sub">0 cached</span>
+          </div>
+          <div class="storage-stat">
+            <span class="storage-stat-label">Audio</span>
+            <span id="statAudMb" class="storage-stat-val mono">0.00 MB</span>
+            <span id="statAudCnt" class="storage-stat-sub">0 cached</span>
+          </div>
+        </div>
+        <label class="field-check" style="margin-top:2px">
+          <span>Auto-cache generated videos &amp; audio to IndexedDB</span>
+          <input type="checkbox" id="autoCacheVideoToggle" checked>
+        </label>
+        <div class="row">
+          <button type="button" id="clearVideoBlobsBtn" class="btn-danger btn-sm" title="Removes cached video & audio blobs while preserving history prompts and Task IDs">Clear Cached Video Blobs</button>
+          <button type="button" id="exportBtn" class="btn-sm">Export Full Backup (JSON)</button>
+          <label class="btn-sm" style="border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer;background:var(--panel);font-weight:500">
+            Import Backup<input id="importFile" type="file" accept="application/json" hidden>
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="block-title">Keyboard Shortcuts</div>
+        <div class="shortcut-grid">
+          <div class="shortcut-row"><span>Switch Model</span><span class="kbd">Ctrl/⌘ + K</span></div>
+          <div class="shortcut-row"><span>Generate</span><span class="kbd">Ctrl/⌘ + Enter</span></div>
+          <div class="shortcut-row"><span>Paste Ref Image</span><span class="kbd">Ctrl/⌘ + V</span></div>
+          <div class="shortcut-row"><span>Lightbox Next/Prev</span><span class="kbd">← / →</span></div>
+          <div class="shortcut-row"><span>Mask Brush Size</span><span class="kbd">[ / ]</span></div>
+          <div class="shortcut-row"><span>Close Modal</span><span class="kbd">Esc</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- =========================
+     MODAL 5: MASK BRUSH EDITOR
+     ========================= -->
+<div id="maskModal" class="modal-backdrop" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-head-title">
+        <span>Mask Brush Editor</span>
+        <span class="muted" style="font-weight:400">White = Edit · Black = Keep</span>
+      </div>
+      <button type="button" id="maskCloseBtn" class="btn-sm">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="row-between" style="flex-wrap:wrap;gap:8px">
+        <div class="row">
+          <button type="button" id="maskToolBrush" class="btn-primary btn-sm">Brush <span class="kbd">B</span></button>
+          <button type="button" id="maskToolErase" class="btn-sm">Eraser <span class="kbd">E</span></button>
+          <label class="row" style="gap:6px;font-size:12px">
+            Size <input id="maskSize" type="range" min="6" max="140" value="36" style="width:110px">
+            <span id="maskSizeVal" class="mono">36</span>px
+          </label>
+          <label class="row" style="gap:6px;font-size:12px">
+            Overlay <input id="maskAlpha" type="range" min="20" max="90" value="55" style="width:80px">
+          </label>
+        </div>
+        <div class="row">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+            <input id="maskInvert" type="checkbox">Invert Mask
+          </label>
+          <button type="button" id="maskUndoBtn" class="btn-sm">Undo</button>
+          <button type="button" id="maskClearBtn" class="btn-sm">Clear</button>
+          <label class="btn-sm" style="border:1px solid var(--line);border-radius:7px;padding:5px 9px;cursor:pointer;background:var(--surface);font-weight:500">
+            Load Image<input id="maskLoadFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          </label>
+        </div>
+      </div>
+
+      <div class="mask-stage-wrap">
+        <div id="maskEmptyHint" class="muted" hidden>No reference image loaded. Click "Load Image" above to paint a mask.</div>
+        <div id="maskStage" class="mask-stage" hidden>
+          <img id="maskBaseImg" alt="Base image for masking">
+          <canvas id="maskCanvas"></canvas>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="maskInfo" class="muted mono"></span>
+      <div class="row">
+        <button type="button" id="maskDownloadBtn" class="btn-sm">Download Mask PNG</button>
+        <button type="button" id="maskApplyBtn" class="btn-primary">Apply &amp; Upload Mask</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- =========================
+     MODAL 6: LAYER DECOMPOSITION INSPECTOR
+     ========================= -->
+<div id="layerModal" class="modal-backdrop" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-head-title">
+        <span>Layer Decomposition Inspector</span>
+        <span id="layerSubTitle" class="pill mono"></span>
+      </div>
+      <button type="button" id="layerCloseBtn" class="btn-sm">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="layer-layout">
+        <div class="layer-stage">
+          <div id="layerStack" class="layer-stack"></div>
+        </div>
+        <div>
+          <div class="row-between" style="margin-bottom:8px">
+            <strong style="font-size:13px">Layers (Top → Bottom)</strong>
+            <button type="button" id="layerShowAllBtn" class="btn-xs">Show All</button>
+          </div>
+          <div id="layerList" class="layer-list"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="layerStatus" class="muted">Toggle visibility, adjust opacity, reorder, or export merged transparent PNG.</span>
+      <div class="row">
+        <button type="button" id="layerZipBtn" class="btn-sm">Download All Layers (ZIP)</button>
+        <button type="button" id="layerMergeBtn" class="btn-primary">Export Merged PNG</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- =========================
+     MODAL 7: VIDEO MODEL PICKER
+     ========================= -->
+<div id="vidModelPickerModal" class="modal-backdrop" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-head-title">
+        <span>Choose Video / Audio Model</span>
+        <span id="vidPickerResultCount" class="pill mono">40</span>
+      </div>
+      <button type="button" id="vidModelPickerClose" class="btn-sm">Close <span class="kbd">Esc</span></button>
+    </div>
+    <div class="modal-body">
+      <div class="picker-search-bar">
+        <input id="vidModelSearchInput" type="search" placeholder="Search by model name, ID, or feature (e.g. veo, kling, seedance, extend, lipsync, upscale, dubbing, audio, motion)…">
+      </div>
+      <div id="vidPickerCatTabs" class="picker-tabs"></div>
+      <div id="vidPickerModelGrid" class="picker-grid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- =========================
+     MODAL 8: VIDEO LIGHTBOX, FRAME CAPTURE & CHAINING
+     ========================= -->
+<div id="vidLightboxModal" class="modal-backdrop" hidden>
+  <div class="modal xl">
+    <div class="modal-head">
+      <div class="modal-head-title">
+        <span id="vlbModelTitle">Video Inspector</span>
+        <span id="vlbCacheBadge" class="pill"></span>
+        <span id="vlbDimBadge" class="pill mono" hidden></span>
+        <span id="vlbDurBadge" class="pill mono" hidden></span>
+      </div>
+      <div class="row">
+        <a id="vlbOpenRaw" class="btn-sm" style="text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:5px 9px;color:var(--ink-2);font-size:12px" target="_blank" rel="noopener">Open Tab ↗</a>
+        <button type="button" id="vlbCloseBtn" class="btn-sm">Close <span class="kbd">Esc</span></button>
+      </div>
+    </div>
+    <div class="lightbox-layout">
+      <div class="vlb-canvas-col">
+        <div class="vlb-player-stage">
+          <button type="button" id="vlbPrevBtn" class="lb-nav lb-prev" title="Previous (←)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <video id="vlbVideo" controls playsinline crossorigin="anonymous"></video>
+          <div id="vlbAudioWrap" class="vlb-audio-box" hidden>
+            <div class="empty-icon" style="width:48px;height:48px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:24px;height:24px"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </div>
+            <div id="vlbAudioTitle" style="font-weight:700;font-size:14px">Audio Output</div>
+            <audio id="vlbAudio" controls></audio>
+          </div>
+          <button type="button" id="vlbNextBtn" class="lb-nav lb-next" title="Next (→)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+          <div id="vlbCounter" class="lb-counter mono">1 / 1</div>
+        </div>
+
+        <!-- FRAME CAPTURE BAR -->
+        <div id="vlbFrameBar" class="vlb-frame-bar">
+          <div class="row" style="gap:6px">
+            <button type="button" id="vlbCapCurrentBtn" class="btn-soft btn-sm">📸 Capture Current Frame</button>
+            <button type="button" id="vlbCapLastBtn" class="btn-sm">⏭ Capture Last Frame</button>
+          </div>
+          <div id="vlbCapturedStrip" class="vlb-captured-strip" hidden>
+            <img id="vlbCapturedThumb" alt="Captured frame">
+            <div class="row" style="gap:5px">
+              <button type="button" id="vlbUseCapFirstBtn" class="btn-primary btn-xs">→ Video First Frame</button>
+              <button type="button" id="vlbUseCapImgBtn" class="btn-soft btn-xs">→ Image Studio Ref</button>
+              <button type="button" id="vlbDlCapBtn" class="btn-xs">↓ PNG</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="lightbox-side">
+        <div>
+          <div class="row-between" style="margin-bottom:5px">
+            <span class="lb-section-title" style="margin:0">Prompt</span>
+            <button type="button" id="vlbCopyPromptBtn" class="btn-xs">Copy</button>
+          </div>
+          <div id="vlbPrompt" class="lb-prompt-box"></div>
+        </div>
+
+        <div id="vlbTaskIdWrap" hidden>
+          <div class="row-between" style="margin-bottom:5px">
+            <span class="lb-section-title" style="margin:0">Task ID</span>
+            <button type="button" id="vlbCopyTaskIdBtn" class="btn-xs">Copy ID</button>
+          </div>
+          <div id="vlbTaskIdVal" class="mono" style="font-size:11.5px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 9px;word-break:break-all;color:var(--ink-2)"></div>
+        </div>
+
+        <div>
+          <div class="lb-section-title">Generation Details</div>
+          <div id="vlbMetaPills" class="lb-kv-grid"></div>
+        </div>
+
+        <div>
+          <div class="lb-section-title">Quick Actions</div>
+          <div class="lb-actions-grid">
+            <button type="button" id="vlbDownloadBtn" class="btn-primary btn-sm">↓ Download</button>
+            <button type="button" id="vlbCacheBtn" class="btn-soft btn-sm" hidden>Cache Locally</button>
+            <button type="button" id="vlbRerunBtn" class="btn-sm" style="grid-column:span 2">Load Settings into Composer</button>
+          </div>
+        </div>
+
+        <div id="vlbChainsWrap">
+          <div class="lb-section-title">1-Click Video &amp; Audio Chains</div>
+          <div class="lb-chain-list">
+            <button type="button" id="vlbChainExtend" class="btn-soft btn-sm" style="justify-content:space-between">
+              <span id="vlbChainExtendLabel">⏩ Extend Video</span><span>→</span>
+            </button>
+            <button type="button" id="vlbChainUpscale" class="btn-sm" style="justify-content:space-between">
+              <span id="vlbChainUpscaleLabel">✨ Upscale Video</span><span>→</span>
+            </button>
+            <button type="button" id="vlbChainV2A" class="btn-sm" style="justify-content:space-between">
+              <span>🔊 Seed Audio 1.5 · Add SFX (V2A)</span><span>→</span>
+            </button>
+            <button type="button" id="vlbChainDub" class="btn-sm" style="justify-content:space-between">
+              <span>🗣 Seed Audio 1.5 · Dub Video</span><span>→</span>
+            </button>
+            <button type="button" id="vlbChainSep" class="btn-sm" style="justify-content:space-between">
+              <span>🎚 Seed Audio 1.5 · Separate Audio</span><span>→</span>
+            </button>
+            <button type="button" id="vlbChainV2V" class="btn-sm" style="justify-content:space-between">
+              <span>🎨 Restyle in Wan 2.6 Video-to-Video</span><span>→</span>
+            </button>
+            <button type="button" id="vlbChainMotion" class="btn-sm" style="justify-content:space-between">
+              <span>🕺 Use as Kling 3.0 Motion Video</span><span>→</span>
+            </button>
+            <button type="button" id="vlbChainLipsync" class="btn-sm" style="justify-content:space-between">
+              <span>👄 Send to Volcengine Lip-Sync</span><span>→</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- =========================
+     MODAL 9: UNIFIED STUDIO ASSET PICKER
+     ========================= -->
+<div id="assetPickerModal" class="modal-backdrop" hidden>
+  <div class="modal md">
+    <div class="modal-head">
+      <div class="modal-head-title">
+        <span id="assetPickerTitle">Pick from Studio</span>
+        <span id="assetPickerSlotBadge" class="pill acc"></span>
+      </div>
+      <button type="button" id="assetPickerClose" class="btn-sm">Close <span class="kbd">Esc</span></button>
+    </div>
+    <div class="modal-body">
+      <div class="row-between" style="flex-wrap:wrap;gap:8px">
+        <div class="picker-tabs" id="assetPickerTabs">
+          <button type="button" class="picker-tab on" data-atab="images">Image History</button>
+          <button type="button" class="picker-tab" data-atab="chars">Saved Characters</button>
+          <button type="button" class="picker-tab" data-atab="videos">Video &amp; Audio History</button>
+        </div>
+        <input id="assetPickerSearch" type="search" placeholder="Filter assets…" style="max-width:220px;padding:5px 9px;font-size:12px">
+      </div>
+      <div id="assetPickerGrid" class="asset-picker-grid"></div>
+      <div id="assetPickerEmpty" class="muted" style="text-align:center;padding:24px" hidden>No matching studio assets found.</div>
+    </div>
+  </div>
+</div>
+
+<!-- FLOATING TOAST NOTIFICATIONS -->
+<div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+<script src="js/01-core.js?v=1"></script>
+<script src="js/02-image-models.js?v=1"></script>
+<script src="js/03-storage.js?v=1"></script>
+<script src="js/04-zip.js?v=1"></script>
+<script src="js/05-state-ui.js?v=1"></script>
+<script src="js/06-api.js?v=1"></script>
+<script src="js/07-image-composer.js?v=1"></script>
+<script src="js/08-image-tools.js?v=1"></script>
+<script src="js/09-image-gallery.js?v=1"></script>
+<script src="js/10-image-events.js?v=1"></script>
+<script src="js/11-video-models.js?v=1"></script>
+<script src="js/12-model-engine.js?v=1"></script>
+<script src="js/13-jobs.js?v=1"></script>
+<script src="js/14-video-studio.js?v=1"></script>
+<script src="js/15-video-gallery.js?v=1"></script>
+<script src="js/16-app.js?v=1"></script>
+</body>
+</html>
+ 
