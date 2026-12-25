@@ -202,11 +202,13 @@ async function ensureFreshRemoteUrl(refObj, onPersist) {
       return newUrl;
     }
   }
+  const rec = refObj.blobId ? await dbGet('blobs', refObj.blobId) : null;
+  if (rec?.path && !folderState.ready) throw new Error('Allow access to your save folder first (the bar at the top), then try again.');
   if (refObj.remoteUrl) return refObj.remoteUrl;
-  throw new Error('Reference image has neither a local Blob nor a valid URL.');
+  throw new Error(rec?.path ? `The file ${rec.path} is not in the save folder any more.` : 'Reference image has neither a local Blob nor a valid URL.');
 }
 
-async function cacheGeneratedOutput(origUrl) {
+async function cacheGeneratedOutput(origUrl, label) {
   let fetchUrl = origUrl;
   try {
     const dl = await api('https://api.kie.ai/api/v1/common/download-url', { url: origUrl });
@@ -220,7 +222,7 @@ async function cacheGeneratedOutput(origUrl) {
       if (!r.ok) continue;
       const blob = await r.blob();
       if (blob && blob.size > 0) {
-        const blobId = await saveBlob(blob);
+        const blobId = await saveBlob(blob, '', { label, made: true });
         return { url: origUrl, blobId, cached: true };
       }
     } catch {}

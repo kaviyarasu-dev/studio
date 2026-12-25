@@ -191,7 +191,7 @@ function bindEvents() {
           state.activeCharId = ch.id;
         }
         for (const f of picked) {
-          const blobId = await saveBlob(f);
+          const blobId = await saveBlob(f, '', { label: f.name });
           let remoteUrl = '', uploadedAt = 0;
           if (getKey()) {
             try {
@@ -279,11 +279,13 @@ function bindEvents() {
   // Gallery Search, Filters & Bulk Actions
   $('histSearch').addEventListener('input', e => {
     state.histSearch = e.target.value;
+    $('history').dataset.shown = '';
     renderHistory();
   });
   $('histFilters').querySelectorAll('[data-filter]').forEach(btn => {
     btn.onclick = () => {
       state.histFilter = btn.dataset.filter;
+      $('history').dataset.shown = '';
       $('histFilters').querySelectorAll('[data-filter]').forEach(b => b.classList.toggle('on', b === btn));
       renderHistory();
     };
@@ -309,15 +311,7 @@ function bindEvents() {
   $('zipAllBtn').onclick = () => {
     downloadHistoryAsZip(state.hist, `kie-all-history-${new Date().toISOString().slice(0,10)}.zip`).catch(e => toast(e.message, 'err'));
   };
-  $('clearHistBtn').onclick = async () => {
-    if (!confirm('Clear all history entries?')) return;
-    await dbClear('history');
-    state.hist = [];
-    state.selectedHistIds.clear();
-    await renderHistory();
-    await updateStorageStats();
-    toast('History cleared.');
-  };
+  $('clearHistBtn').onclick = () => removeHistoryEntries('image', [...state.hist], 'Clear all history entries?');
 
   // Generate Action
   $('go').onclick = async () => {
@@ -451,7 +445,7 @@ function bindEvents() {
       return;
     }
     if (mod && e.key === 'Enter') {
-      const noModal = $('modelPickerModal').hidden && $('vidModelPickerModal').hidden && $('lightboxModal').hidden && $('vidLightboxModal').hidden && $('assetPickerModal').hidden && $('settingsModal').hidden && $('maskModal').hidden && $('layerModal').hidden;
+      const noModal = $('modelPickerModal').hidden && $('vidModelPickerModal').hidden && $('lightboxModal').hidden && $('vidLightboxModal').hidden && $('assetPickerModal').hidden && $('settingsModal').hidden && $('maskModal').hidden && $('layerModal').hidden && $('deleteModal').hidden;
       if (noModal) {
         e.preventDefault();
         if (vidState.activeStudio === 'video') {
@@ -463,6 +457,7 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if (!$('deleteModal').hidden) { $('delCancel').click(); return; }
       if (!$('assetPickerModal').hidden) { $('assetPickerModal').hidden = true; return; }
       if (!$('charPickerModal').hidden) { $('charPickerModal').hidden = true; return; }
       if (!$('vidLightboxModal').hidden) { $('vlbVideo').pause(); $('vlbAudio').pause(); $('vidLightboxModal').hidden = true; return; }

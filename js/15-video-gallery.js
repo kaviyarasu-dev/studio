@@ -39,9 +39,118 @@ async function downloadSingleVidOutput(h, o, idx) {
   }
 }
 
-let vidHistRenderToken = 0;
+async function playVideo(poster, o) {
+  const src = (await getBlobObjectUrl(o.blobId)) || o.url;
+  if (!src) return toast('This file is not available. Allow access to the save folder.', 'warn');
+  const video = document.createElement('video');
+  video.controls = true;
+  video.autoplay = true;
+  video.playsInline = true;
+  video.src = src;
+  poster.replaceWith(video);
+}
+
+function buildVidCard(h) {
+  const isSel = vidState.selectedHistIds.has(h.id);
+  const card = document.createElement('article');
+  card.className = 'hist-card' + (isSel ? ' selected' : '');
+  const allCached = (h.outputs || []).length > 0 && (h.outputs || []).every(o => o.cached);
+
+  const head = document.createElement('div');
+  head.className = 'hist-head';
+  head.innerHTML = `
+    <label class="hist-head-left">
+      <input type="checkbox" class="vhist-sel" ${isSel ? 'checked' : ''}>
+      <span class="hist-model" title="${esc(h.modelName || h.modelId)}">${esc(h.modelName || h.modelId)}</span>
+    </label>
+    <div class="row" style="gap:4px;flex-shrink:0">
+      ${h.taskId ? `<button type="button" class="task-id-chip copy-tid" title="Click to copy Task ID: ${esc(h.taskId)}">${esc(h.taskId.slice(0, 10))}…</button>` : ''}
+      <span class="pill ${allCached ? 'ok' : 'warn'}">${allCached ? 'Local' : '14d URL'}</span>
+    </div>`;
+
+  head.querySelector('.vhist-sel').onchange = e => {
+    if (e.target.checked) vidState.selectedHistIds.add(h.id);
+    else vidState.selectedHistIds.delete(h.id);
+    card.classList.toggle('selected', e.target.checked);
+    updateVidBulkButtons();
+  };
+  const tidBtn = head.querySelector('.copy-tid');
+  if (tidBtn) tidBtn.onclick = async e => {
+    e.preventDefault();
+    try { await navigator.clipboard.writeText(h.taskId); toast('Copied Task ID!', 'ok'); } catch {}
+  };
+
+  const mediaBox = document.createElement('div');
+  mediaBox.className = 'vid-media-box';
+  const outs = h.outputs || [];
+  for (let idx = 0; idx < outs.length; idx++) {
+    const o = outs[idx];
+    const isAudio = (o.mediaType || h.outputType) === 'audio';
+    const tile = document.createElement('div');
+    if (isAudio) {
+      tile.className = 'vid-audio-tile';
+      tile.innerHTML = `
+        <div class="row-between">
+          <span style="font-size:12px;font-weight:600">🔊 Audio Output ${outs.length > 1 ? '#' + (idx + 1) : ''}</span>
+          <div class="row" style="gap:4px">
+            <button type="button" class="btn-xs inspect-btn">Inspect</button>
+            <button type="button" class="btn-xs dl-btn">↓</button>
+          </div>
+        </div>
+        <audio controls preload="none"></audio>`;
+    } else {
+      tile.className = 'vid-media-tile';
+      tile.innerHTML = `
+        <button type="button" class="vid-poster" aria-label="Play video"><img alt=""><span class="vid-play">▶</span></button>
+        <div class="row-between" style="padding:5px 8px;background:var(--surface)">
+          <span class="muted mono" style="font-size:10.5px">${o.size ? formatBytes(o.size) : (outs.length > 1 ? `Clip ${idx+1}` : 'MP4')}</span>
+          <div class="row" style="gap:4px">
+            <button type="button" class="btn-soft btn-xs inspect-btn">Inspect &amp; Chain</button>
+            ${!o.cached ? '<button type="button" class="btn-xs cache-btn">Cache</button>' : ''}
+            <button type="button" class="btn-xs dl-btn" title="Download">↓</button>
+          </div>
+        </div>`;
+    }
+    if (isAudio) {
+      const audio = tile.querySelector('audio');
+      whenVisible(tile, async () => { const src = (await getBlobObjectUrl(o.blobId)) || o.url; if (src) audio.src = src; });
+    } else {
+      // the player is made only when asked for
+      const poster = tile.querySelector('.vid-poster');
+      lazyPoster(poster, o.blobId);
+      poster.onclick = () => playVideo(poster, o);
+    }
+    tile.querySelector('.inspect-btn').onclick = () => openVidLightbox(h, idx);
+    tile.querySelector('.dl-btn').onclick = () => downloadSingleVidOutput(h, o, idx);
+    const cacheBtn = tile.querySelector('.cache-btn');
+    if (cacheBtn) cacheBtn.onclick = () => manualCacheOutput(h, idx);
+    mediaBox.append(tile);
+  }
+
+  const body = document.createElement('div');
+  body.className = 'hist-body';
+  const promptEl = document.createElement('div');
+  promptEl.className = 'hist-prompt';
+  promptEl.textContent = h.prompt || '(No prompt)';
+  promptEl.onclick = () => openVidLightbox(h, 0);
+
+  const foot = document.createElement('div');
+  foot.className = 'hist-foot';
+  foot.innerHTML = `
+    <span class="hist-time">${formatShortTime(h.createdAt)}</span>
+    <div class="row" style="gap:5px">
+      <button type="button" class="btn-soft btn-xs rerun-btn">Re-run</button>
+      <button type="button" class="btn-danger btn-xs del-btn">Del</button>
+    </div>`;
+  foot.querySelector('.rerun-btn').onclick = () => loadVidHistoryIntoComposer(h);
+  foot.querySelector('.del-btn').onclick = () => removeHistoryEntries('video', [h]);
+
+  body.append(promptEl, foot);
+  card.append(head, mediaBox, body);
+  return card;
+}
+
 async function renderVidHistory() {
-  const token = ++vidHistRenderToken;
   $('vidHistCount').textContent = vidState.hist.length;
   updateVidBulkButtons();
   const grid = $('vidHistory');
@@ -55,107 +164,7 @@ async function renderVidHistory() {
     $('vidEmptyTitle').textContent = vidState.hist.length ? 'No matching videos / audio' : 'Ready for Video & Audio';
     return;
   }
-
-  for (const h of items) {
-    const isSel = vidState.selectedHistIds.has(h.id);
-    const card = document.createElement('article');
-    card.className = 'hist-card' + (isSel ? ' selected' : '');
-    const allCached = (h.outputs || []).length > 0 && (h.outputs || []).every(o => o.cached);
-
-    const head = document.createElement('div');
-    head.className = 'hist-head';
-    head.innerHTML = `
-      <label class="hist-head-left">
-        <input type="checkbox" class="vhist-sel" ${isSel ? 'checked' : ''}>
-        <span class="hist-model" title="${esc(h.modelName || h.modelId)}">${esc(h.modelName || h.modelId)}</span>
-      </label>
-      <div class="row" style="gap:4px;flex-shrink:0">
-        ${h.taskId ? `<button type="button" class="task-id-chip copy-tid" title="Click to copy Task ID: ${esc(h.taskId)}">${esc(h.taskId.slice(0, 10))}…</button>` : ''}
-        <span class="pill ${allCached ? 'ok' : 'warn'}">${allCached ? 'Local' : '14d URL'}</span>
-      </div>`;
-
-    head.querySelector('.vhist-sel').onchange = e => {
-      if (e.target.checked) vidState.selectedHistIds.add(h.id);
-      else vidState.selectedHistIds.delete(h.id);
-      card.classList.toggle('selected', e.target.checked);
-      updateVidBulkButtons();
-    };
-    const tidBtn = head.querySelector('.copy-tid');
-    if (tidBtn) tidBtn.onclick = async e => {
-      e.preventDefault();
-      try { await navigator.clipboard.writeText(h.taskId); toast('Copied Task ID!', 'ok'); } catch {}
-    };
-
-    const mediaBox = document.createElement('div');
-    mediaBox.className = 'vid-media-box';
-    const outs = h.outputs || [];
-    for (let idx = 0; idx < outs.length; idx++) {
-      const o = outs[idx];
-      const src = (await getBlobObjectUrl(o.blobId)) || o.url;
-      if (token !== vidHistRenderToken) return;
-      const isAudio = (o.mediaType || h.outputType) === 'audio';
-      const tile = document.createElement('div');
-      if (isAudio) {
-        tile.className = 'vid-audio-tile';
-        tile.innerHTML = `
-          <div class="row-between">
-            <span style="font-size:12px;font-weight:600">🔊 Audio Output ${outs.length > 1 ? '#' + (idx + 1) : ''}</span>
-            <div class="row" style="gap:4px">
-              <button type="button" class="btn-xs inspect-btn">Inspect</button>
-              <button type="button" class="btn-xs dl-btn">↓</button>
-            </div>
-          </div>
-          <audio src="${esc(src)}" controls preload="metadata"></audio>`;
-      } else {
-        tile.className = 'vid-media-tile';
-        tile.innerHTML = `
-          <video src="${esc(src)}" controls muted playsinline preload="metadata"></video>
-          <div class="row-between" style="padding:5px 8px;background:var(--surface)">
-            <span class="muted mono" style="font-size:10.5px">${o.size ? formatBytes(o.size) : (outs.length > 1 ? `Clip ${idx+1}` : 'MP4')}</span>
-            <div class="row" style="gap:4px">
-              <button type="button" class="btn-soft btn-xs inspect-btn">Inspect &amp; Chain</button>
-              ${!o.cached ? '<button type="button" class="btn-xs cache-btn">Cache</button>' : ''}
-              <button type="button" class="btn-xs dl-btn" title="Download">↓</button>
-            </div>
-          </div>`;
-      }
-      tile.querySelector('.inspect-btn').onclick = () => openVidLightbox(h, idx);
-      tile.querySelector('.dl-btn').onclick = () => downloadSingleVidOutput(h, o, idx);
-      const cacheBtn = tile.querySelector('.cache-btn');
-      if (cacheBtn) cacheBtn.onclick = () => manualCacheOutput(h, idx);
-      mediaBox.append(tile);
-    }
-
-    const body = document.createElement('div');
-    body.className = 'hist-body';
-    const promptEl = document.createElement('div');
-    promptEl.className = 'hist-prompt';
-    promptEl.textContent = h.prompt || '(No prompt)';
-    promptEl.onclick = () => openVidLightbox(h, 0);
-
-    const foot = document.createElement('div');
-    foot.className = 'hist-foot';
-    foot.innerHTML = `
-      <span class="hist-time">${formatShortTime(h.createdAt)}</span>
-      <div class="row" style="gap:5px">
-        <button type="button" class="btn-soft btn-xs rerun-btn">Re-run</button>
-        <button type="button" class="btn-danger btn-xs del-btn">Del</button>
-      </div>`;
-    foot.querySelector('.rerun-btn').onclick = () => loadVidHistoryIntoComposer(h);
-    foot.querySelector('.del-btn').onclick = async () => {
-      await dbDel('video_history', h.id);
-      vidState.selectedHistIds.delete(h.id);
-      vidState.hist = vidState.hist.filter(x => x.id !== h.id);
-      await renderVidHistory();
-      refreshVidTaskIdPicker();
-      await updateStorageStats();
-    };
-
-    body.append(promptEl, foot);
-    card.append(head, mediaBox, body);
-    cards.push(card);
-  }
-  grid.replaceChildren(...cards);
+  renderPaged(grid, cards, items, buildVidCard);
 }
 
 // the model that can carry on from this result, or null
@@ -228,7 +237,7 @@ async function captureFrameFromVideo(mode = 'current') {
     const ctx = c.getContext('2d');
     ctx.drawImage(video, 0, 0, c.width, c.height);
     const blob = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Canvas export failed')), 'image/png'));
-    const blobId = await saveBlob(blob, 'image');
+    const blobId = await saveBlob(blob, 'image', { label: 'frame' });
     const objUrl = await getBlobObjectUrl(blobId);
     vlbState.capturedFrame = { blobId, blob, objUrl };
     $('vlbCapturedThumb').src = objUrl;
