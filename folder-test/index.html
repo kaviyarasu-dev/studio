@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folder save test</title>
+<style>
+  body { font: 16px/1.45 system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; color: #111; background: #fff; }
+  h1 { font-size: 22px; }
+  h2 { font-size: 17px; margin: 24px 0 4px; }
+  button, input { font: inherit; width: 100%; box-sizing: border-box; padding: 12px; margin: 4px 0; border: 1px solid #999; border-radius: 8px; }
+  button { background: #f1f1f1; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #f6f6f6; padding: 10px; border-radius: 8px; font-size: 13px; }
+  img { max-width: 160px; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<h1>Folder save test</h1>
+<p>Checks whether this browser can save files into a folder you pick. Nothing is uploaded.</p>
+
+<h2>1. Pick a folder</h2>
+<p>Choose or create a folder such as <b>Documents/KieStudio</b>. Two test files are written into <b>kie-test-files</b> inside it.</p>
+<button id="pick">Pick folder and save test files</button>
+<div id="preview"></div>
+
+<h2>2. Close and reopen</h2>
+<p>Close the browser completely, open this page again, then press:</p>
+<button id="reopen">Check the saved files again</button>
+
+<h2>3. Save a real Kie result</h2>
+<p>Paste the link of an image or video you generated in the last 14 days (see kie.ai/logs).</p>
+<input id="url" type="url" placeholder="https://...">
+<button id="download">Save the link into the folder</button>
+
+<h2>4. Delete</h2>
+<button id="del">Delete the test files</button>
+
+<h2>Report</h2>
+<pre id="log"></pre>
+<button id="copy">Copy report</button>
+<button id="reset">Clear this test and start over</button>
+
+<script>
+(() => {
+  const DB = 'kie_folder_test';
+  const LOG = 'kie_folder_test_log';
+  const SUB = 'kie-test-files';
+  const $ = id => document.getElementById(id);
+
+  let lines = [];
+  try { lines = JSON.parse(localStorage.getItem(LOG)) || []; } catch {}
+
+  function log(status, text) {
+    lines.push(`${status}  ${text}`);
+    try { localStorage.setItem(LOG, JSON.stringify(lines)); } catch {}
+    $('log').textContent = lines.join('\n');
+  }
+  const why = err => `${err.name}: ${err.message}`;
+
+  async function idb(mode, run) {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('kv');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction('kv', mode);
+        const req = run(tx.objectStore('kv'));
+        tx.oncomplete = () => resolve(req.result);
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  }
+  const load = key => idb('readonly', store => store.get(key));
+  const save = (key, value) => idb('readwrite', store => store.put(value, key));
+
+  async function sha256(blob) {
+    const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function writeAndCheck(folder, name, blob) {
+    const started = performance.now();
+    const handle = await folder.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    const file = await handle.getFile();
+    const hash = await sha256(blob);
+    if (file.size !== blob.size || await sha256(file) !== hash) throw new Error('the file read back is different');
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    log('PASS', `saved ${name} (${(blob.size / 1048576).toFixed(2)} MB) and read it back in ${seconds}s`);
+    const files = (await load('files')) || [];
+    await save('files', [...files.filter(f => f.name !== name), { name, size: blob.size, hash }]);
+    return file;
+  }
+
+  function testPicture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 320;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(0, 0, 320, 320);
+    ctx.fillStyle = '#fff';
+    ctx.font = '28px sans-serif';
+    ctx.fillText('Folder test OK', 60, 165);
+    return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+  }
+
+  // A file the size of a short video.
+  function bigFile(megabytes) {
+    const chunk = crypto.getRandomValues(new Uint8Array(65536));
+    return new Blob(Array(megabytes * 16).fill(chunk), { type: 'application/octet-stream' });
+  }
+
+  async function savedFolder() {
+    const folder = await load('folder');
+    if (!folder) throw new Error('no folder is remembered. Do step 1 first.');
+    let state = await folder.queryPermission({ mode: 'readwrite' });
+    log('INFO', `permission for "${folder.name}" before asking: ${state}`);
+    if (state !== 'granted') {
+      state = await folder.requestPermission({ mode: 'readwrite' });
+      log('INFO', `permission after asking: ${state}`);
+    }
+    if (state !== 'granted') throw new Error('permission was not given');
+    return folder;
+  }
+
+  async function pick() {
+    const folder = await window.showDirectoryPicker({ id: 'kie-test', mode: 'readwrite' });
+    log('PASS', `picked folder "${folder.name}"`);
+    try {
+      await save('folder', folder);
+      log('PASS', 'folder remembered in browser storage');
+    } catch (err) {
+      log('FAIL', 'could not remember the folder. ' + why(err));
+    }
+    const sub = await folder.getDirectoryHandle(SUB, { create: true });
+    const picture = await writeAndCheck(sub, 'test-picture.png', await testPicture());
+    const image = new Image();
+    image.src = URL.createObjectURL(picture);
+    image.alt = 'Picture read back from the folder';
+    $('preview').replaceChildren(image);
+    await writeAndCheck(sub, 'test-30mb.bin', bigFile(30));
+    log('INFO', `now open your Files app and check that test-picture.png is inside ${folder.name}/${SUB}`);
+  }
+
+  async function recordedFiles() {
+    const files = (await load('files')) || [];
+    if (!files.length) throw new Error('there are no test files to use. Do step 1 first.');
+    return files;
+  }
+
+  async function reopen() {
+    const folder = await savedFolder();
+    const files = await recordedFiles();
+    const sub = await folder.getDirectoryHandle(SUB);
+    for (const wanted of files) {
+      try {
+        const file = await (await sub.getFileHandle(wanted.name)).getFile();
+        const same = file.size === wanted.size && await sha256(file) === wanted.hash;
+        log(same ? 'PASS' : 'FAIL', `${wanted.name} is ${same ? 'still there and unchanged' : 'different'}`);
+      } catch (err) {
+        log('FAIL', `${wanted.name}: ${why(err)}`);
+      }
+    }
+  }
+
+  async function download() {
+    let url;
+    try { url = new URL($('url').value.trim()); } catch { throw new Error('paste a full link first'); }
+    if (!/^https?:$/.test(url.protocol)) throw new Error('the link must start with https://');
+    // Permission is asked first, while the button tap still counts.
+    const folder = await savedFolder();
+    log('INFO', 'link host: ' + url.host);
+    let response;
+    try {
+      response = await fetch(url.href);
+    } catch {
+      throw new Error('this page may not read files from that host (CORS), or you are offline');
+    }
+    if (!response.ok) throw new Error(`the link answered ${response.status}. It may have expired.`);
+    const blob = await response.blob();
+    const extension = (blob.type.split('/')[1] || 'bin').split(';')[0].replace(/[^a-z0-9]/gi, '') || 'bin';
+    const sub = await folder.getDirectoryHandle(SUB, { create: true });
+    await writeAndCheck(sub, 'test-result.' + extension, blob);
+  }
+
+  async function removeFiles() {
+    const folder = await savedFolder();
+    const files = await recordedFiles();
+    const sub = await folder.getDirectoryHandle(SUB);
+    for (const { name } of files) {
+      try {
+        await sub.removeEntry(name);
+        log('PASS', 'deleted ' + name);
+      } catch (err) {
+        log(err.name === 'NotFoundError' ? 'INFO' : 'FAIL', `delete ${name}: ${why(err)}`);
+      }
+    }
+    await save('files', []);
+    try {
+      // Fails, on purpose, if you put your own files in there.
+      await folder.removeEntry(SUB);
+      log('PASS', `removed the empty ${SUB} folder`);
+    } catch (err) {
+      log('INFO', `kept the ${SUB} folder. ${why(err)}`);
+    }
+  }
+
+  async function checkDevice() {
+    log('INFO', 'opened ' + new Date().toLocaleString());
+    log('INFO', navigator.userAgent);
+    log(window.isSecureContext ? 'PASS' : 'FAIL', 'secure page (https)');
+    log('showDirectoryPicker' in window ? 'PASS' : 'FAIL', 'folder picker available');
+    try {
+      const { quota, usage } = await navigator.storage.estimate();
+      const persisted = await navigator.storage.persisted();
+      log('INFO', `browser storage used ${(usage / 1048576).toFixed(0)} MB of ${(quota / 1048576).toFixed(0)} MB, protected from cleanup: ${persisted}`);
+    } catch (err) {
+      log('INFO', 'storage details unavailable. ' + why(err));
+    }
+    try {
+      log('INFO', (await load('folder')) ? 'a folder is remembered from before' : 'no folder remembered yet');
+    } catch (err) {
+      log('FAIL', 'browser storage (IndexedDB) does not work. ' + why(err));
+    }
+  }
+
+  const actions = { pick, reopen, download, del: removeFiles };
+  const buttons = Object.keys(actions).map($);
+  for (const [id, action] of Object.entries(actions)) {
+    $(id).addEventListener('click', async () => {
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        await action();
+      } catch (err) {
+        if (err.name === 'AbortError') log('INFO', `${id}: cancelled`);
+        else log('FAIL', `${id}: ${why(err)}`);
+      } finally {
+        buttons.forEach(b => { b.disabled = false; });
+        log('INFO', `${id}: finished`);
+      }
+    });
+  }
+
+  $('copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      $('copy').textContent = 'Copied';
+    } catch {
+      getSelection().selectAllChildren($('log'));
+      $('copy').textContent = 'Selected, now copy it by hand';
+    }
+  });
+
+  $('reset').addEventListener('click', async () => {
+    localStorage.removeItem(LOG);
+    await new Promise(resolve => {
+      const req = indexedDB.deleteDatabase(DB);
+      req.onsuccess = req.onerror = req.onblocked = resolve;
+    });
+    location.reload();
+  });
+
+  checkDevice();
+})();
+</script>
+</body>
+</html>
