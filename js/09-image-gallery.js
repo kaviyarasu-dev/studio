@@ -81,13 +81,113 @@ async function downloadHistoryAsZip(entries, zipName) {
   );
 }
 
-let histRenderToken = 0;
+function buildHistCard(h) {
+  const isSel = state.selectedHistIds.has(h.id);
+  const card = document.createElement('article');
+  card.className = 'hist-card' + (isSel ? ' selected' : '');
+
+  const allCached = (h.outputs || []).every(o => o.cached);
+  const head = document.createElement('div');
+  head.className = 'hist-head';
+  head.innerHTML = `
+    <label class="hist-head-left">
+      <input type="checkbox" class="hist-sel" ${isSel ? 'checked' : ''}>
+      <span class="hist-model" title="${esc(h.modelName || h.modelId)}">${esc(h.modelName || h.modelId)}</span>
+    </label>
+    <div class="row" style="gap:4px;flex-shrink:0">
+      ${h.variations > 1 ? `<span class="pill acc mono">${h.variations}×</span>` : ''}
+      ${(h.outputs || []).length > 1 && !(h.variations > 1) ? `<span class="pill mono">${h.outputs.length} layers</span>` : ''}
+      <span class="pill ${allCached ? 'ok' : 'warn'}">${allCached ? 'Local' : '14d URL'}</span>
+    </div>`;
+  head.querySelector('.hist-sel').onchange = e => {
+    if (e.target.checked) state.selectedHistIds.add(h.id);
+    else state.selectedHistIds.delete(h.id);
+    card.classList.toggle('selected', e.target.checked);
+    updateHistBulkButtons();
+  };
+
+  const outs = h.outputs || [];
+  const media = document.createElement('div');
+  media.className = 'hist-media ' + (outs.length <= 1 ? 'n-1' : (outs.length === 2 ? 'n-2' : 'n-many'));
+
+  for (let idx = 0; idx < outs.length; idx++) {
+    const o = outs[idx];
+    const tile = document.createElement('div');
+    tile.className = 'img-tile';
+    tile.innerHTML = `
+      <img alt="Output ${idx + 1}">
+      <div class="img-tile-bar">
+        <div class="tile-pill-group">
+          <button type="button" class="tile-btn dl-btn" title="Download">↓</button>
+          <button type="button" class="tile-btn ref-btn" title="Use as Reference">+Ref</button>
+          <button type="button" class="tile-btn char-btn" title="Add to Character">+Char</button>
+          <button type="button" class="tile-btn vid-btn" title="Animate in Video Studio">🎬Vid</button>
+          <button type="button" class="tile-btn mask-btn" title="Paint Mask">Mask</button>
+        </div>
+      </div>`;
+
+    tile.onclick = e => {
+      if (e.target.closest('button')) return;
+      openLightbox(h, idx);
+    };
+    tile.querySelector('.dl-btn').onclick = () => downloadSingleOutput(h, o, idx);
+    tile.querySelector('.ref-btn').onclick = () => {
+      state.refs.push({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: 'history.png' });
+      renderRefs();
+      toast('Added output to reference images.', 'ok');
+    };
+    tile.querySelector('.char-btn').onclick = () => {
+      openCharPickerModal({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: 'gen.png' });
+    };
+    tile.querySelector('.vid-btn').onclick = () => {
+      sendImageToVideoSlot({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: 'frame.png' }, 'firstFrame', h.prompt || '');
+    };
+    tile.querySelector('.mask-btn').onclick = async () => openMaskEditor((await getBlobObjectUrl(o.blobId)) || o.url);
+    lazyImage(tile.querySelector('img'), o.blobId, o.url);
+    media.append(tile);
+  }
+
+  const body = document.createElement('div');
+  body.className = 'hist-body';
+
+  const promptEl = document.createElement('div');
+  promptEl.className = 'hist-prompt';
+  promptEl.title = 'Click to inspect full prompt & actions';
+  promptEl.textContent = h.prompt || '(No prompt)';
+  promptEl.onclick = () => openLightbox(h, 0);
+
+  const foot = document.createElement('div');
+  foot.className = 'hist-foot';
+  const showLayersBtn = outs.length > 1;
+  const pairedStart = h.startHistId ? state.hist.find(x => x.id === h.startHistId) : null;
+  const pairedEnd = h.endHistId ? state.hist.find(x => x.id === h.endHistId) : null;
+  const hasScenePair = !!(pairedStart || pairedEnd);
+  foot.innerHTML = `
+    <span class="hist-time">${formatShortTime(h.createdAt)}</span>
+    <div class="row" style="gap:5px">
+      ${hasScenePair ? '<button type="button" class="btn-ai btn-xs anim-pair-btn" title="Send Start + End frames straight to Video Studio">🎬 Start→End</button>' : ''}
+      <button type="button" class="btn-soft btn-xs rerun-btn">Re-run</button>
+      ${showLayersBtn ? '<button type="button" class="btn-xs layers-btn">Layers</button>' : ''}
+      <button type="button" class="btn-danger btn-xs del-btn" title="Delete entry">Del</button>
+    </div>`;
+
+  if (hasScenePair) {
+    foot.querySelector('.anim-pair-btn').onclick = () => animateScenePairInVideo(pairedStart || h, pairedEnd || h);
+  }
+  foot.querySelector('.rerun-btn').onclick = () => loadHistoryIntoComposer(h);
+  if (showLayersBtn) foot.querySelector('.layers-btn').onclick = () => openLayerInspector(h);
+  foot.querySelector('.del-btn').onclick = () => removeHistoryEntries('image', [h]);
+
+  body.append(promptEl, foot);
+  card.append(head, media, body);
+  return card;
+}
+
 async function renderHistory() {
-  const token = ++histRenderToken;
   $('histCount').textContent = state.hist.length;
   updateHistBulkButtons();
   const grid = $('history');
-  grid.className = 'gallery-grid' + (state.compactGallery ? ' compact' : '');
+  grid.className = 'gallery-grid' + (state.compactGallery ? ' compact' : '') + (modelSupportsMask() ? '' : ' no-mask');
 
   const items = getFilteredHistory();
   const cards = pendingCards('image');
@@ -100,119 +200,7 @@ async function renderHistory() {
       : 'Pick a model (<span class="kbd">⌘K</span>), drop or paste (<span class="kbd">Ctrl+V</span>) reference images on the left, and hit <span class="kbd">⌘↵</span> to generate.';
     return;
   }
-  const canMask = modelSupportsMask();
-
-  for (const h of items) {
-    const isSel = state.selectedHistIds.has(h.id);
-    const card = document.createElement('article');
-    card.className = 'hist-card' + (isSel ? ' selected' : '');
-
-    const allCached = (h.outputs || []).every(o => o.cached);
-    const head = document.createElement('div');
-    head.className = 'hist-head';
-    head.innerHTML = `
-      <label class="hist-head-left">
-        <input type="checkbox" class="hist-sel" ${isSel ? 'checked' : ''}>
-        <span class="hist-model" title="${esc(h.modelName || h.modelId)}">${esc(h.modelName || h.modelId)}</span>
-      </label>
-      <div class="row" style="gap:4px;flex-shrink:0">
-        ${h.variations > 1 ? `<span class="pill acc mono">${h.variations}×</span>` : ''}
-        ${(h.outputs || []).length > 1 && !(h.variations > 1) ? `<span class="pill mono">${h.outputs.length} layers</span>` : ''}
-        <span class="pill ${allCached ? 'ok' : 'warn'}">${allCached ? 'Local' : '14d URL'}</span>
-      </div>`;
-    head.querySelector('.hist-sel').onchange = e => {
-      if (e.target.checked) state.selectedHistIds.add(h.id);
-      else state.selectedHistIds.delete(h.id);
-      card.classList.toggle('selected', e.target.checked);
-      updateHistBulkButtons();
-    };
-
-    const outs = h.outputs || [];
-    const media = document.createElement('div');
-    media.className = 'hist-media ' + (outs.length <= 1 ? 'n-1' : (outs.length === 2 ? 'n-2' : 'n-many'));
-
-    for (let idx = 0; idx < outs.length; idx++) {
-      const o = outs[idx];
-      const src = (await getBlobObjectUrl(o.blobId)) || o.url;
-      if (token !== histRenderToken) return;
-      const tile = document.createElement('div');
-      tile.className = 'img-tile';
-      tile.innerHTML = `
-        <img src="${esc(src)}" loading="lazy" alt="Output ${idx + 1}">
-        <div class="img-tile-bar">
-          <div class="tile-pill-group">
-            <button type="button" class="tile-btn dl-btn" title="Download">↓</button>
-            <button type="button" class="tile-btn ref-btn" title="Use as Reference">+Ref</button>
-            <button type="button" class="tile-btn char-btn" title="Add to Character">+Char</button>
-            <button type="button" class="tile-btn vid-btn" title="Animate in Video Studio">🎬Vid</button>
-            ${canMask ? '<button type="button" class="tile-btn mask-btn" title="Paint Mask">Mask</button>' : ''}
-          </div>
-        </div>`;
-
-      tile.onclick = e => {
-        if (e.target.closest('button')) return;
-        openLightbox(h, idx);
-      };
-      tile.querySelector('.dl-btn').onclick = () => downloadSingleOutput(h, o, idx);
-      tile.querySelector('.ref-btn').onclick = () => {
-        state.refs.push({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: 'history.png' });
-        renderRefs();
-        toast('Added output to reference images.', 'ok');
-      };
-      tile.querySelector('.char-btn').onclick = () => {
-        openCharPickerModal({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: 'gen.png' });
-      };
-      tile.querySelector('.vid-btn').onclick = () => {
-        sendImageToVideoSlot({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: 'frame.png' }, 'firstFrame', h.prompt || '');
-      };
-      if (canMask) {
-        tile.querySelector('.mask-btn').onclick = () => openMaskEditor(src);
-      }
-      media.append(tile);
-    }
-
-    const body = document.createElement('div');
-    body.className = 'hist-body';
-
-    const promptEl = document.createElement('div');
-    promptEl.className = 'hist-prompt';
-    promptEl.title = 'Click to inspect full prompt & actions';
-    promptEl.textContent = h.prompt || '(No prompt)';
-    promptEl.onclick = () => openLightbox(h, 0);
-
-    const foot = document.createElement('div');
-    foot.className = 'hist-foot';
-    const showLayersBtn = outs.length > 1;
-    const pairedStart = h.startHistId ? state.hist.find(x => x.id === h.startHistId) : null;
-    const pairedEnd = h.endHistId ? state.hist.find(x => x.id === h.endHistId) : null;
-    const hasScenePair = !!(pairedStart || pairedEnd);
-    foot.innerHTML = `
-      <span class="hist-time">${formatShortTime(h.createdAt)}</span>
-      <div class="row" style="gap:5px">
-        ${hasScenePair ? '<button type="button" class="btn-ai btn-xs anim-pair-btn" title="Send Start + End frames straight to Video Studio">🎬 Start→End</button>' : ''}
-        <button type="button" class="btn-soft btn-xs rerun-btn">Re-run</button>
-        ${showLayersBtn ? '<button type="button" class="btn-xs layers-btn">Layers</button>' : ''}
-        <button type="button" class="btn-danger btn-xs del-btn" title="Delete entry">Del</button>
-      </div>`;
-
-    if (hasScenePair) {
-      foot.querySelector('.anim-pair-btn').onclick = () => animateScenePairInVideo(pairedStart || h, pairedEnd || h);
-    }
-    foot.querySelector('.rerun-btn').onclick = () => loadHistoryIntoComposer(h);
-    if (showLayersBtn) foot.querySelector('.layers-btn').onclick = () => openLayerInspector(h);
-    foot.querySelector('.del-btn').onclick = async () => {
-      await dbDel('history', h.id);
-      state.selectedHistIds.delete(h.id);
-      state.hist = state.hist.filter(x => x.id !== h.id);
-      await renderHistory();
-      await updateStorageStats();
-    };
-
-    body.append(promptEl, foot);
-    card.append(head, media, body);
-    cards.push(card);
-  }
-  grid.replaceChildren(...cards);
+  renderPaged(grid, cards, items, buildHistCard);
 }
 
 function formatShortTime(ts) {
@@ -232,8 +220,11 @@ async function exportBackup() {
   toast('Building JSON backup (encoding cached images)…', '', 2200);
   const blobs = await dbGetAll('blobs');
   const blobMap = {};
+  let skipped = 0;
   for (const b of blobs) {
-    if (b.blob) blobMap[b.id] = await blobToDataURL(b.blob);
+    const data = b.blob || (b.path ? await readFolderFile(b) : null);
+    if (data) blobMap[b.id] = await blobToDataURL(data);
+    else skipped++;
   }
   const payload = {
     version: 4,
@@ -245,7 +236,7 @@ async function exportBackup() {
   };
   const file = new Blob([JSON.stringify(payload)], { type: 'application/json' });
   triggerDownloadBlob(file, `kie-studio-backup-${new Date().toISOString().slice(0,10)}.json`);
-  toast(`Backup exported (${(file.size / 1024 / 1024).toFixed(2)} MB).`, 'ok');
+  toast(`Backup exported (${(file.size / 1024 / 1024).toFixed(2)} MB).${skipped ? ` ${skipped} file(s) are not in it: allow access to the folder and export again.` : ''}`, skipped ? 'warn' : 'ok', skipped ? 8000 : 3600);
 }
 
 async function importBackup(file) {
@@ -254,9 +245,12 @@ async function importBackup(file) {
   const data = JSON.parse(text);
   if (!data || !Array.isArray(data.characters)) throw new Error('Invalid backup JSON file.');
   if (data.blobs) {
+    const made = modelByBlob(data.history || [], data.video_history || []);
     for (const [id, durl] of Object.entries(data.blobs)) {
+      if ((await dbGet('blobs', id))?.path) continue;   // already a file on this device
       const blob = dataURLToBlob(durl);
-      await dbPut('blobs', { id, blob, mime: blob.type, size: blob.size, createdAt: Date.now() });
+      const rec = { id, mime: blob.type, mediaType: mediaOf({ mime: blob.type }), size: blob.size, createdAt: Date.now() };
+      await storeBlobRecord(rec, blob, { label: made.get(id) || '', made: made.has(id) });
     }
   }
   for (const c of data.characters) await dbPut('characters', c);

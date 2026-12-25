@@ -177,7 +177,7 @@ async function openCharPickerModal(imgObj) {
     btn.type = 'button';
     btn.className = 'char-picker-card';
     btn.innerHTML = `
-      ${thumb ? `<img src="${thumb}" alt="">` : '<div class="char-picker-ph"></div>'}
+      ${thumb ? `<img src="${esc(thumb)}" alt="">` : '<div class="char-picker-ph"></div>'}
       <div style="min-width:0">
         <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ch.name)}</div>
         <div class="muted">${ch.refs.length} saved ref${ch.refs.length === 1 ? '' : 's'}</div>
@@ -377,6 +377,10 @@ function bindMaskEditorEvents() {
       $('maskInfo').textContent = 'Exporting & uploading mask PNG to Kie.ai…';
       const blob = await exportMaskPngBlob();
       const maskUrl = await uploadBlobToKie(blob, 'mask.png');
+      if (folderState.ready) {
+        const rec = { id: uid('mask'), mime: 'image/png', mediaType: 'image', createdAt: Date.now() };
+        writeFolderFile(folderPath(rec, { label: 'mask' }), blob).catch(() => {});
+      }
       chosenOf().mask_url = maskUrl;
       validateLive();
       $('maskModal').hidden = true;
@@ -446,7 +450,7 @@ function renderLayerInspector() {
     row.innerHTML = `
       <div class="layer-row-top">
         <input type="checkbox" class="l-vis" ${l.visible ? 'checked' : ''} title="Toggle visibility">
-        <img src="${l.src}" alt="">
+        <img src="${esc(l.src)}" alt="">
         <div style="flex:1 1 auto;min-width:0">
           <div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.name)}</div>
           <div class="muted mono">${Math.round(l.opacity * 100)}% opacity</div>

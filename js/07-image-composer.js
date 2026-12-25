@@ -13,7 +13,8 @@ function selectModel(modelKey, presetOptions = null) {
   renderModelOptions(presetOptions);
   renderRefs();
   if (state.mode === 'character') renderCharManagePanel();
-  renderHistory();
+  // redrawing the whole history here made switching models slow
+  $('history').classList.toggle('no-mask', !modelSupportsMask());
 }
 
 // the choices made for one model; they never carry over to another model
@@ -283,7 +284,7 @@ async function renderCharManagePanel() {
     const div = document.createElement('div');
     div.className = 'thumb-item';
     div.innerHTML = `
-      <img src="${src}" alt="Char ref">
+      <img src="${esc(src)}" alt="Char ref">
       <div class="thumb-overlay">
         <span class="thumb-badge">${r.blobId ? 'Local' : 'URL'}</span>
         <div class="thumb-actions">
@@ -318,7 +319,7 @@ async function renderSceneCharPicker() {
     const card = document.createElement('div');
     card.className = 'char-chip' + (on ? ' on' : '');
     card.innerHTML = `
-      ${thumb ? `<img src="${thumb}" alt="">` : '<div class="char-chip-ph"></div>'}
+      ${thumb ? `<img src="${esc(thumb)}" alt="">` : '<div class="char-chip-ph"></div>'}
       <div class="char-chip-info">
         <div class="char-chip-name">${esc(c.name)}</div>
         <div class="char-chip-meta">${c.refs.length} ref${c.refs.length === 1 ? '' : 's'}</div>
@@ -348,7 +349,7 @@ async function addFilesToRefs(fileList) {
   await whileUploading(async () => {
     try {
       for (const f of validFiles) {
-        const blobId = await saveBlob(f);
+        const blobId = await saveBlob(f, '', { label: f.name });
         let remoteUrl = '', uploadedAt = 0;
         if (getKey()) {
           toast(`Uploading ${f.name || 'image'}…`, '', 1800);
@@ -428,7 +429,7 @@ async function checkFiles(items, types, maxMB, label, modelName) {
 
 async function saveImageResult(job, results) {
   const outputs = [];
-  for (const r of results) outputs.push({ ...(await cacheGeneratedOutput(r.url)), taskId: r.taskId });
+  for (const r of results) outputs.push({ ...(await cacheGeneratedOutput(r.url, job.entry.modelKey)), taskId: r.taskId });
   const entry = { id: job.id.replace(/^job/, 'hist'), createdAt: job.createdAt, ...job.entry, outputs };
 
   if (job.startHistId) {

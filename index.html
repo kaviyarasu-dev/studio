@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kie Studio v9 — Image & Video Studio</title>
-<link rel="stylesheet" href="css/base.css?v=1">
-<link rel="stylesheet" href="css/layout.css?v=1">
-<link rel="stylesheet" href="css/gallery.css?v=1">
-<link rel="stylesheet" href="css/modals.css?v=1">
-<link rel="stylesheet" href="css/video.css?v=1">
+<link rel="stylesheet" href="css/base.css?v=2">
+<link rel="stylesheet" href="css/layout.css?v=2">
+<link rel="stylesheet" href="css/gallery.css?v=2">
+<link rel="stylesheet" href="css/modals.css?v=2">
+<link rel="stylesheet" href="css/video.css?v=2">
 </head>
 <body>
 <div class="app-shell">
@@ -57,6 +57,12 @@
       <button type="button" id="themeToggleBtn" class="btn-icon" title="Switch Light / Dark theme" aria-label="Toggle theme"></button>
     </div>
   </header>
+
+  <div id="folderBar" class="folder-bar" hidden>
+    <span id="folderBarText"></span>
+    <button type="button" id="folderBarAction" class="btn-primary btn-sm"></button>
+    <button type="button" id="folderBarLater" class="btn-sm">Later</button>
+  </div>
 
   <!-- MAIN SPLIT WORKSPACE -->
   <div class="workspace" id="imgWorkspace">
@@ -690,7 +696,16 @@
       </div>
 
       <div class="settings-group">
-        <div class="block-title">Local Storage &amp; Video Cache (IndexedDB)</div>
+        <div class="block-title">Save Folder on This Device</div>
+        <div id="folderStatus" class="muted"></div>
+        <div class="row">
+          <button type="button" id="folderPickBtn" class="btn-soft btn-sm">Choose folder</button>
+          <button type="button" id="folderAllowBtn" class="btn-primary btn-sm" hidden>Allow access</button>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="block-title">Storage</div>
         <div id="storageStats" class="muted">Initializing IndexedDB…</div>
         <div class="storage-grid">
           <div class="storage-stat">
@@ -710,11 +725,11 @@
           </div>
         </div>
         <label class="field-check" style="margin-top:2px">
-          <span>Auto-cache generated videos &amp; audio to IndexedDB</span>
+          <span>Save generated videos &amp; audio on this device</span>
           <input type="checkbox" id="autoCacheVideoToggle" checked>
         </label>
         <div class="row">
-          <button type="button" id="clearVideoBlobsBtn" class="btn-danger btn-sm" title="Removes cached video & audio blobs while preserving history prompts and Task IDs">Clear Cached Video Blobs</button>
+          <button type="button" id="clearVideoBlobsBtn" class="btn-danger btn-sm" title="Removes the video & audio copies kept inside the browser. Files in the save folder stay.">Clear Browser Video Copies</button>
           <button type="button" id="exportBtn" class="btn-sm">Export Full Backup (JSON)</button>
           <label class="btn-sm" style="border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer;background:var(--panel);font-weight:500">
             Import Backup<input id="importFile" type="file" accept="application/json" hidden>
@@ -998,24 +1013,40 @@
 </div>
 
 <!-- FLOATING TOAST NOTIFICATIONS -->
+<div id="deleteModal" class="modal-backdrop" hidden>
+  <div class="modal sm">
+    <div class="modal-head"><div id="delTitle" class="modal-head-title"></div></div>
+    <div class="modal-body">
+      <div id="delText"></div>
+      <div class="del-actions">
+        <button type="button" id="delCancel" class="btn-sm">Cancel</button>
+        <button type="button" id="delKeep" class="btn-soft btn-sm">Keep the files</button>
+        <button type="button" id="delFiles" class="btn-danger btn-sm">Delete files too</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-<script src="js/01-core.js?v=1"></script>
-<script src="js/02-image-models.js?v=1"></script>
-<script src="js/03-storage.js?v=1"></script>
-<script src="js/04-zip.js?v=1"></script>
-<script src="js/05-state-ui.js?v=1"></script>
-<script src="js/06-api.js?v=1"></script>
-<script src="js/07-image-composer.js?v=1"></script>
-<script src="js/08-image-tools.js?v=1"></script>
-<script src="js/09-image-gallery.js?v=1"></script>
-<script src="js/10-image-events.js?v=1"></script>
-<script src="js/11-video-models.js?v=1"></script>
-<script src="js/12-model-engine.js?v=1"></script>
-<script src="js/13-jobs.js?v=1"></script>
-<script src="js/14-video-studio.js?v=1"></script>
-<script src="js/15-video-gallery.js?v=1"></script>
-<script src="js/16-app.js?v=1"></script>
+<script src="js/01-core.js?v=2"></script>
+<script src="js/02-image-models.js?v=2"></script>
+<script src="js/03-storage.js?v=2"></script>
+<script src="js/03b-folder.js?v=2"></script>
+<script src="js/04-zip.js?v=2"></script>
+<script src="js/04b-media.js?v=2"></script>
+<script src="js/05-state-ui.js?v=2"></script>
+<script src="js/06-api.js?v=2"></script>
+<script src="js/07-image-composer.js?v=2"></script>
+<script src="js/08-image-tools.js?v=2"></script>
+<script src="js/09-image-gallery.js?v=2"></script>
+<script src="js/10-image-events.js?v=2"></script>
+<script src="js/11-video-models.js?v=2"></script>
+<script src="js/12-model-engine.js?v=2"></script>
+<script src="js/13-jobs.js?v=2"></script>
+<script src="js/14-video-studio.js?v=2"></script>
+<script src="js/15-video-gallery.js?v=2"></script>
+<script src="js/16-app.js?v=2"></script>
 </body>
 </html>
  

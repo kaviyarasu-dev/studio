@@ -1,14 +1,15 @@
 'use strict';
 /* --- CLEAR CACHED VIDEO/AUDIO BLOBS (PRESERVES METADATA & TASK IDS) --- */
 async function clearCachedVideoBlobs() {
-  if (!confirm('Delete all cached Video & Audio files from IndexedDB to free disk space?\n\nYour Video History prompts, settings, and Kie.ai Task IDs will be kept safely.')) return;
+  if (!confirm('Delete the Video & Audio copies kept inside the browser?\n\nFiles in your save folder are not touched. History, prompts and Task IDs are kept.')) return;
   const blobs = await dbGetAll('blobs');
-  let freed = 0, removed = 0;
+  let freed = 0;
+  const removed = new Set();
   for (const b of blobs) {
-    const t = b.mediaType || (b.mime?.startsWith('video/') ? 'video' : (b.mime?.startsWith('audio/') ? 'audio' : 'image'));
-    if (t === 'video' || t === 'audio') {
-      freed += b.size || (b.blob ? b.blob.size : 0);
-      removed++;
+    const t = mediaOf(b);
+    if (b.blob && (t === 'video' || t === 'audio')) {
+      freed += b.size || b.blob.size;
+      removed.add(b.id);
       if (objUrlCache.has(b.id)) {
         URL.revokeObjectURL(objUrlCache.get(b.id));
         objUrlCache.delete(b.id);
@@ -19,13 +20,13 @@ async function clearCachedVideoBlobs() {
   for (const h of vidState.hist) {
     let changed = false;
     for (const o of (h.outputs || [])) {
-      if (o.blobId) { o.blobId = null; o.cached = false; changed = true; }
+      if (removed.has(o.blobId)) { o.blobId = null; o.cached = false; changed = true; }
     }
     if (changed) await dbPut('video_history', h);
   }
   await renderVidHistory();
   await updateStorageStats();
-  toast(`Freed ${(freed / (1024 * 1024)).toFixed(2)} MB (${removed} cached media file(s) cleared). History metadata preserved.`, 'ok', 4500);
+  toast(`Freed ${(freed / (1024 * 1024)).toFixed(2)} MB (${removed.size} browser copies cleared). History metadata preserved.`, 'ok', 4500);
 }
 
 function bindVideoEvents() {
@@ -94,10 +95,11 @@ function bindVideoEvents() {
     }
   };
 
-  $('vidHistSearch').addEventListener('input', e => { vidState.histSearch = e.target.value; renderVidHistory(); });
+  $('vidHistSearch').addEventListener('input', e => { vidState.histSearch = e.target.value; $('vidHistory').dataset.shown = ''; renderVidHistory(); });
   $('vidHistFilters').querySelectorAll('[data-vfilter]').forEach(btn => {
     btn.onclick = () => {
       vidState.histFilter = btn.dataset.vfilter;
+      $('vidHistory').dataset.shown = '';
       $('vidHistFilters').querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b === btn));
       renderVidHistory();
     };
@@ -119,16 +121,7 @@ function bindVideoEvents() {
   $('vidZipAllBtn').onclick = () => {
     downloadHistoryAsZip(vidState.hist, `kie-all-videos-${new Date().toISOString().slice(0,10)}.zip`).catch(e => toast(e.message, 'err'));
   };
-  $('vidClearHistBtn').onclick = async () => {
-    if (!confirm('Clear all video/audio history entries?')) return;
-    await dbClear('video_history');
-    vidState.hist = [];
-    vidState.selectedHistIds.clear();
-    await renderVidHistory();
-    refreshVidTaskIdPicker();
-    await updateStorageStats();
-    toast('Video history cleared.');
-  };
+  $('vidClearHistBtn').onclick = () => removeHistoryEntries('video', [...vidState.hist], 'Clear all video/audio history entries?');
 
   const closeVlb = () => {
     $('vlbVideo').pause();
@@ -174,7 +167,7 @@ function bindVideoEvents() {
   $('autoCacheVideoToggle').checked = getAutoCacheVideo();
   $('autoCacheVideoToggle').onchange = e => {
     setAutoCacheVideo(e.target.checked);
-    toast(e.target.checked ? 'Auto-cache videos to IndexedDB: ON' : 'Auto-cache videos: OFF (saves disk space)', 'ok');
+    toast(e.target.checked ? 'Generated videos are saved on this device: ON' : 'Videos are no longer saved (Kie links expire after 14 days).', 'ok');
   };
   $('clearVideoBlobsBtn').onclick = () => clearCachedVideoBlobs().catch(e => toast(e.message, 'err'));
 
@@ -195,14 +188,20 @@ function bindVideoEvents() {
   renderModelOptions();
   bindEvents();
   bindVideoEvents();
+  bindFolderEvents();
   setMode('simple');
   try {
     db = await openDB();
     await migrateLegacyLocalStorage();
+    await loadFolder();
     await reloadDataFromDB();
+    navigator.storage?.persist?.().catch(() => {});   // ask the browser not to clear it when space runs low
+    if (folderState.ready) await folderConnected();
+    paintFolderUi();
     resumePendingJobs();
   } catch (err) {
     $('storageStats').textContent = 'IndexedDB unavailable: ' + (err?.message || err);
     toast('Storage warning: ' + (err?.message || err), 'err');
+    paintFolderUi();
   }
 })();

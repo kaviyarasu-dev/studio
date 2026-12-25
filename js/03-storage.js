@@ -40,18 +40,50 @@ const dbClear  = s => idbReq(s, 'readwrite', st => st.clear());
 
 const uid = (p='id') => p + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,8);
 
-async function saveBlob(blob, mediaType = '') {
+const mediaOf = rec => rec.mediaType
+  || (rec.mime?.startsWith('video/') ? 'video' : (rec.mime?.startsWith('audio/') ? 'audio' : 'image'));
+
+// read, change and write one record in a single transaction
+function dbEdit(storeName, key, change) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
+    store.get(key).onsuccess = e => { if (e.target.result) store.put(change(e.target.result)); };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+// into the chosen folder when it can be written, otherwise into the browser
+async function storeBlobRecord(rec, blob, where = {}) {
+  if (folderState.ready) {
+    const path = folderPath(rec, where);
+    try {
+      await writeFolderFile(path, blob);
+      await dbPut('blobs', { ...rec, path });
+      return;
+    } catch (e) {
+      if (!folderState.warned) toast(`Could not save into the folder (${e.message}). The file is kept in the browser for now.`, 'warn', 7000);
+      folderState.warned = true;
+    }
+  }
+  await dbPut('blobs', { ...rec, blob, ...where });
+}
+
+// `where`: { label: part of the file name, made: true for a generated result }
+async function saveBlob(blob, mediaType = '', where = {}) {
   const id = uid('blob');
   const mime = blob.type || (mediaType === 'video' ? 'video/mp4' : (mediaType === 'audio' ? 'audio/mpeg' : 'image/png'));
-  const mType = mediaType || (mime.startsWith('video/') ? 'video' : (mime.startsWith('audio/') ? 'audio' : 'image'));
-  await dbPut('blobs', { id, blob, mime, mediaType: mType, size: blob.size || 0, createdAt: Date.now() });
+  const rec = { id, mime, mediaType: mediaType || mediaOf({ mime }), size: blob.size || 0, createdAt: Date.now() };
+  await storeBlobRecord(rec, blob, where);
   return id;
 }
 
 async function getBlobRecord(blobId) {
   if (!blobId) return null;
   const rec = await dbGet('blobs', blobId);
-  return rec && rec.blob ? rec.blob : null;
+  if (!rec) return null;
+  return rec.blob || (rec.path ? readFolderFile(rec) : null);
 }
 
 async function getBlobObjectUrl(blobId) {
@@ -86,23 +118,25 @@ async function updateStorageStats() {
   try {
     const blobs = await dbGetAll('blobs');
     let imgB = 0, imgC = 0, vidB = 0, vidC = 0, audB = 0, audC = 0;
+    let folderB = 0;
     for (const b of blobs) {
       const sz = b.size || (b.blob ? b.blob.size : 0);
-      const t = b.mediaType || (b.mime?.startsWith('video/') ? 'video' : (b.mime?.startsWith('audio/') ? 'audio' : 'image'));
+      const t = mediaOf(b);
+      if (b.path) folderB += sz;
       if (t === 'video') { vidB += sz; vidC++; }
       else if (t === 'audio') { audB += sz; audC++; }
       else { imgB += sz; imgC++; }
     }
     const totMb = ((imgB + vidB + audB) / (1024 * 1024)).toFixed(2);
     const vCount = (typeof vidState !== 'undefined' && vidState.hist) ? vidState.hist.length : 0;
-    $('storageStats').textContent = `IndexedDB v2 · ${state.chars.length} chars · ${state.hist.length} image jobs · ${vCount} video/audio jobs · Total ${totMb} MB`;
+    $('storageStats').textContent = `IndexedDB v2 · ${state.chars.length} chars · ${state.hist.length} image jobs · ${vCount} video/audio jobs · Total ${totMb} MB (${(folderB / (1024 * 1024)).toFixed(2)} MB in the folder)`;
     if ($('statImgMb')) {
       $('statImgMb').textContent = `${(imgB / (1024 * 1024)).toFixed(2)} MB`;
-      $('statImgCnt').textContent = `${imgC} cached`;
+      $('statImgCnt').textContent = `${imgC} saved`;
       $('statVidMb').textContent = `${(vidB / (1024 * 1024)).toFixed(2)} MB`;
-      $('statVidCnt').textContent = `${vidC} cached`;
+      $('statVidCnt').textContent = `${vidC} saved`;
       $('statAudMb').textContent = `${(audB / (1024 * 1024)).toFixed(2)} MB`;
-      $('statAudCnt').textContent = `${audC} cached`;
+      $('statAudCnt').textContent = `${audC} saved`;
     }
   } catch {
     $('storageStats').textContent = 'IndexedDB active';

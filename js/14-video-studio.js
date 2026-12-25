@@ -363,7 +363,7 @@ async function addFilesToVidSlot(slotId, fileList, expectedMedia) {
           toast(`${f.name}: ${problem}.`, 'err', 6000);
           continue;
         }
-        const blobId = await saveBlob(f, expectedMedia);
+        const blobId = await saveBlob(f, expectedMedia, { label: f.name });
         let remoteUrl = '', uploadedAt = 0;
         if (getKey()) {
           const isLarge = f.size > 10 * 1024 * 1024;
@@ -696,31 +696,31 @@ async function renderAssetPicker() {
 
   let count = 0;
 
+  grid.dataset.shown = '';
   if (assetPickerTab === 'images') {
+    const list = [];
     for (const h of state.hist) {
       if (q && !`${h.prompt || ''} ${h.modelName || ''}`.toLowerCase().includes(q)) continue;
-      for (let i = 0; i < (h.outputs || []).length; i++) {
-        const o = h.outputs[i];
-        const src = (await getBlobObjectUrl(o.blobId)) || o.url;
-        if (!src) continue;
-        count++;
-        const tile = document.createElement('div');
-        tile.className = 'asset-tile';
-        tile.innerHTML = `
-          <img src="${src}" loading="lazy" alt="">
-          <div class="asset-tile-body">
-            <div class="asset-tile-title">${esc(h.modelName || 'Image')}</div>
-            <div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc((h.prompt || '').slice(0, 40))}</div>
-          </div>`;
-        tile.onclick = async () => {
-          if (target.media !== 'image') return toast('This slot expects ' + target.media + ', not an image.', 'warn');
-          await addAssetToVidSlot(target.slotId, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'img'}-${i+1}.png` });
-          $('assetPickerModal').hidden = true;
-          toast('Attached image from Image History!', 'ok');
-        };
-        grid.append(tile);
-      }
+      (h.outputs || []).forEach((o, i) => { if (o.blobId || o.url) list.push({ h, o, i }); });
     }
+    count = list.length;
+    renderPaged(grid, [], list, ({ h, o, i }) => {
+      const tile = document.createElement('div');
+      tile.className = 'asset-tile';
+      tile.innerHTML = `
+        <img alt="">
+        <div class="asset-tile-body">
+          <div class="asset-tile-title">${esc(h.modelName || 'Image')}</div>
+          <div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc((h.prompt || '').slice(0, 38))}</div>
+        </div>`;
+      lazyImage(tile.querySelector('img'), o.blobId, o.url);
+      tile.onclick = async () => {
+        await addAssetToVidSlot(target.slotId, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'img'}-${i+1}.png` });
+        $('assetPickerModal').hidden = true;
+        toast('Attached image from history!', 'ok');
+      };
+      return tile;
+    });
   } else if (assetPickerTab === 'chars') {
     const m = getVidModel();
     const sDef = m.slots.find(s => s.id === target.slotId);
@@ -735,7 +735,7 @@ async function renderAssetPicker() {
         const tile = document.createElement('div');
         tile.className = 'asset-tile';
         tile.innerHTML = `
-          <img src="${src}" loading="lazy" alt="">
+          <img src="${esc(src)}" loading="lazy" alt="">
           <div class="asset-tile-body">
             <div class="asset-tile-title">${esc(c.name)} #${i + 1}</div>
             <div class="row-between">
@@ -765,33 +765,36 @@ async function renderAssetPicker() {
       }
     }
   } else {
+    const list = [];
     for (const h of vidState.hist) {
       if (q && !`${h.prompt || ''} ${h.modelName || ''} ${h.taskId || ''}`.toLowerCase().includes(q)) continue;
-      for (let i = 0; i < (h.outputs || []).length; i++) {
-        const o = h.outputs[i];
+      (h.outputs || []).forEach((o, i) => {
         const oMedia = o.mediaType || h.outputType || 'video';
-        if (target.media !== oMedia && !(target.media === 'audio' && oMedia === 'video')) continue;
-        const src = (await getBlobObjectUrl(o.blobId)) || o.url;
-        if (!src) continue;
-        count++;
-        const tile = document.createElement('div');
-        tile.className = 'asset-tile';
-        tile.innerHTML = `
-          ${oMedia === 'audio'
-            ? `<div style="height:95px;display:grid;place-items:center;background:var(--surface-2);font-size:26px">🔊</div>`
-            : `<video src="${src}" muted preload="metadata"></video>`}
-          <div class="asset-tile-body">
-            <div class="asset-tile-title">${esc(h.modelName || 'Media')}</div>
-            <div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc((h.prompt || h.taskId || '').slice(0, 38))}</div>
-          </div>`;
-        tile.onclick = async () => {
-          await addAssetToVidSlot(target.slotId, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'vid'}-${i+1}.${inferExt(null, o.url)}` });
-          $('assetPickerModal').hidden = true;
-          toast(`Attached ${oMedia} from Video History!`, 'ok');
-        };
-        grid.append(tile);
-      }
+        if (target.media !== oMedia && !(target.media === 'audio' && oMedia === 'video')) return;
+        if (o.blobId || o.url) list.push({ h, o, i, oMedia });
+      });
     }
+    count = list.length;
+    renderPaged(grid, [], list, ({ h, o, i, oMedia }) => {
+      const tile = document.createElement('div');
+      tile.className = 'asset-tile';
+      tile.innerHTML = `
+        ${oMedia === 'audio'
+          ? '<div style="height:95px;display:grid;place-items:center;background:var(--surface-2);font-size:26px">🔊</div>'
+          : '<div class="asset-poster"><img alt=""><span class="vid-play">▶</span></div>'}
+        <div class="asset-tile-body">
+          <div class="asset-tile-title">${esc(h.modelName || 'Media')}</div>
+          <div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc((h.prompt || h.taskId || '').slice(0, 38))}</div>
+        </div>`;
+      const poster = tile.querySelector('.asset-poster');
+      if (poster) lazyPoster(poster, o.blobId);
+      tile.onclick = async () => {
+        await addAssetToVidSlot(target.slotId, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'vid'}-${i+1}.${inferExt(null, o.url)}` });
+        $('assetPickerModal').hidden = true;
+        toast(`Attached ${oMedia} from Video History!`, 'ok');
+      };
+      return tile;
+    });
   }
 
   $('assetPickerEmpty').hidden = count > 0;
@@ -813,7 +816,7 @@ async function saveVideoResult(job, results) {
   const outputs = [];
   for (const r of results) {
     const type = AUDIO_EXT.includes(inferExt(null, r.url)) ? 'audio' : job.entry.outputType;
-    outputs.push({ ...(await cacheGeneratedMedia(r.url, type)), taskId: r.taskId });
+    outputs.push({ ...(await cacheGeneratedMedia(r.url, type, job.entry.modelKey)), taskId: r.taskId });
   }
   const taskIds = [...new Set(results.map(r => r.taskId).filter(Boolean))];
   const entry = { id: job.id.replace(/^job/, 'vhist'), createdAt: job.createdAt, ...job.entry, taskId: taskIds[0] || '', taskIds, outputs };
@@ -826,7 +829,7 @@ async function saveVideoResult(job, results) {
 }
 
 
-async function cacheGeneratedMedia(origUrl, defaultMediaType = 'video') {
+async function cacheGeneratedMedia(origUrl, defaultMediaType = 'video', label = '') {
   if (!getAutoCacheVideo()) {
     return { url: origUrl, blobId: null, cached: false, mediaType: defaultMediaType };
   }
@@ -844,7 +847,7 @@ async function cacheGeneratedMedia(origUrl, defaultMediaType = 'video') {
       const blob = await r.blob();
       if (blob && blob.size > 0) {
         const mType = blob.type?.startsWith('audio/') ? 'audio' : (blob.type?.startsWith('video/') ? 'video' : defaultMediaType);
-        const blobId = await saveBlob(blob, mType);
+        const blobId = await saveBlob(blob, mType, { label, made: true });
         return { url: origUrl, blobId, cached: true, mediaType: mType, size: blob.size };
       }
     } catch {}
@@ -855,7 +858,7 @@ async function cacheGeneratedMedia(origUrl, defaultMediaType = 'video') {
 async function manualCacheOutput(h, outIdx) {
   const o = h.outputs[outIdx];
   if (!o || !o.url) return false;
-  toast('Downloading & caching media to IndexedDB…', '', 2500);
+  toast('Downloading and saving on this device…', '', 2500);
   let fetchUrl = o.url;
   try {
     const dl = await api('https://api.kie.ai/api/v1/common/download-url', { url: o.url });
@@ -869,7 +872,7 @@ async function manualCacheOutput(h, outIdx) {
       const blob = await r.blob();
       if (blob && blob.size > 0) {
         const mType = blob.type?.startsWith('audio/') ? 'audio' : (blob.type?.startsWith('video/') ? 'video' : (h.outputType || 'video'));
-        o.blobId = await saveBlob(blob, mType);
+        o.blobId = await saveBlob(blob, mType, { label: h.modelKey, made: true });
         o.cached = true;
         o.size = blob.size;
         o.mediaType = mType;
@@ -980,8 +983,8 @@ async function runVideoGeneration() {
     const errNote = res.errors.length ? ` (${res.errors.length} failed: ${res.errors[0]})` : '';
     toast(
       anyUncached
-        ? `Done! Saved ${res.outputs.length} output(s)${errNote} (remote URL; click Cache Locally to store offline).`
-        : `Done! Saved ${res.outputs.length} ${m.outputType || 'video'}(s) locally to IndexedDB${errNote}.`,
+        ? `Done! Saved ${res.outputs.length} output(s)${errNote} (remote URL; click Cache to save it on this device).`
+        : `Done! Saved ${res.outputs.length} ${m.outputType || 'video'}(s) on this device${errNote}.`,
       res.errors.length ? 'warn' : 'ok',
       4500
     );

@@ -369,3 +369,7 @@
   .layer-layout { grid-template-columns: 1fr; }
 }
 
+
+/* delete entry / delete files */
+#deleteModal { z-index: 1200; }
+.del-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }

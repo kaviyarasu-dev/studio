@@ -42,13 +42,15 @@ const modelSupportsMask = (m = getModel()) => Array.isArray(m.options) && m.opti
 const ANTHROPIC_MODEL = 'claude-sonnet-5-6';
 const ANTHROPIC_EFFORT = 'low';
 
-const getKey = () => {
-  try { return JSON.parse(localStorage.getItem('key')) || ''; } catch { return localStorage.getItem('key') || ''; }
-};
+// reading must not throw where the browser blocks storage (a page opened from a phone's file manager)
+function readStored(name) {
+  let raw = null;
+  try { raw = localStorage.getItem(name); } catch { return ''; }
+  try { return JSON.parse(raw) || ''; } catch { return raw || ''; }
+}
+const getKey = () => readStored('key');
 const setKey = k => { try { localStorage.setItem('key', JSON.stringify(k)); } catch {} };
-const getAnthropicKey = () => {
-  try { return JSON.parse(localStorage.getItem('anthropic_key')) || ''; } catch { return localStorage.getItem('anthropic_key') || ''; }
-};
+const getAnthropicKey = () => readStored('anthropic_key');
 const setAnthropicKey = k => { try { localStorage.setItem('anthropic_key', JSON.stringify(k)); } catch {} };
 
 /* =========================
