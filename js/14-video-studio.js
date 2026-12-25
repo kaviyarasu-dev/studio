@@ -26,6 +26,9 @@ function setAutoCacheVideo(val) {
   try { localStorage.setItem('kie_auto_cache_video', val ? '1' : '0'); } catch {}
 }
 
+const SLOT_IDS = ['firstFrame','startFrame','lastFrame','loopFrame','keyframes','imageRefs','videoRefs','audioRefs','prevVideo','masks'];
+const emptySlots = () => Object.fromEntries(SLOT_IDS.map(id => [id, []]));
+
 const vidState = {
   activeStudio: 'image',
   vidMode: 'single',
@@ -33,13 +36,11 @@ const vidState = {
   modelKey: 'veo31_gen',
   pickerCat: 'all',
   pinnedModels: loadPinnedVidModels(),
-  slots: {
-    firstFrame: [],
-    lastFrame: [],
-    imageRefs: [],
-    videoRefs: [],
-    audioRefs: []
-  },
+  slots: emptySlots(),
+  detecting: false,   // OmniHuman speaker detection is running
+  subjectsByModel: {},
+  voicesByModel: {},
+  omniByModel: {},
   shots: [
     { duration: 3, prompt: '' },
     { duration: 3, prompt: '' }
@@ -57,6 +58,21 @@ const vidState = {
 };
 
 const getVidModel = () => VIDEO_MODELS.find(m => m.key === vidState.modelKey) || VIDEO_MODELS[0];
+const vidSubjects = (key = vidState.modelKey) => (vidState.subjectsByModel[key] ||= []);
+const vidVoices = (key = vidState.modelKey) => (vidState.voicesByModel[key] ||= []);
+// which file an item stands for
+const itemKey = item => item ? item.blobId || item.remoteUrl : '';
+
+function renderVidSubjects() {
+  const m = getVidModel();
+  renderSubjectsPanel($('vidSubjects'), {
+    cfg: m.subjects, voicesCfg: m.voices, list: vidSubjects(m.key), voices: vidVoices(m.key),
+    changed: redraw => {
+      if (redraw) renderVidSubjects();
+      validateVidLive();
+    }
+  });
+}
 
 function setActiveStudio(studio) {
   const s = studio === 'video' ? 'video' : 'image';
@@ -69,8 +85,9 @@ function setActiveStudio(studio) {
   $('vidModeSwitch').hidden = s !== 'video';
   if (s === 'video') {
     refreshVidTaskIdPicker();
+    renderVidSubjects();   // characters may have been added in the Image Studio meanwhile
     validateVidLive();
-  }
+  } else renderImageSubjects();
 }
 
 function setVidMode(mode) {
@@ -82,7 +99,6 @@ function setVidMode(mode) {
   validateVidLive();
 }
 
-const emptySlots = () => ({ firstFrame: [], lastFrame: [], imageRefs: [], videoRefs: [], audioRefs: [] });
 // choices and attached files are kept per model, so nothing carries over to another one
 const vidChosen = (key = vidState.modelKey) => (vidState.chosenByModel[key] ||= {});
 
@@ -106,8 +122,11 @@ function selectVidModel(modelKey, presetOptions = null) {
   if (m.klingMultiPrompt && vidState.vidMode === 'storyboard') vidChosen().multi_shots = true;
   renderVidActiveModelCard();
   renderVidTaskIdBlock();
+  renderVidSubjects();
+  renderOmniBlock();
   renderVidModelOptions();
   renderVidSlots();
+  if (vidState.vidMode === 'storyboard') renderVidShots();   // the longest shot differs between models
   updateVidGoLabel();
 }
 
@@ -273,7 +292,9 @@ function refreshVidTaskIdPicker() {
 function renderVidShots() {
   const list = $('vidShotList');
   list.innerHTML = '';
+  const longest = getVidModel().klingMultiPrompt ? 12 : 15;
   vidState.shots.forEach((sh, idx) => {
+    sh.duration = Math.min(sh.duration, longest);
     const row = document.createElement('div');
     row.className = 'shot-row';
     row.innerHTML = `
@@ -281,13 +302,13 @@ function renderVidShots() {
         <span style="font-size:12px;font-weight:700">Shot ${idx + 1}</span>
         <div class="row" style="gap:5px">
           <label style="font-size:11px;color:var(--muted)">Sec:</label>
-          <input type="number" class="shot-dur-input mono" min="1" max="15" value="${sh.duration}">
+          <input type="number" class="shot-dur-input mono" min="1" max="${longest}" value="${sh.duration}">
           <button type="button" class="btn-danger btn-xs shot-rm" ${vidState.shots.length <= 1 ? 'disabled' : ''}>×</button>
         </div>
       </div>
       <textarea rows="2" class="shot-prompt" placeholder="Shot ${idx + 1} camera angle, action & audio…">${esc(sh.prompt)}</textarea>`;
     row.querySelector('.shot-dur-input').oninput = e => {
-      sh.duration = Math.max(1, Math.min(15, Number(e.target.value) || 3));
+      sh.duration = Math.max(1, Math.min(longest, Number(e.target.value) || 3));
       updateVidShotSummary();
       validateVidLive();
     };
@@ -358,29 +379,8 @@ async function addFilesToVidSlot(slotId, fileList, expectedMedia) {
           toast(`${sDef.label} accepts max ${sDef.max} file(s).`, 'warn');
           break;
         }
-        const problem = fileProblem(f, sDef.types, sDef.maxMB);
-        if (problem) {
-          toast(`${f.name}: ${problem}.`, 'err', 6000);
-          continue;
-        }
-        const blobId = await saveBlob(f, expectedMedia, { label: f.name });
-        let remoteUrl = '', uploadedAt = 0;
-        if (getKey()) {
-          const isLarge = f.size > 10 * 1024 * 1024;
-          toast(`Uploading ${f.name} (${formatBytes(f.size)})${isLarge ? ' via stream…' : '…'}`, '', 2400);
-          try {
-            remoteUrl = await uploadBlobToKie(f, f.name, 'studio-video');
-            uploadedAt = Date.now();
-          } catch (err) {
-            toast(`${f.name}: upload failed (${err.message}). It stays attached and is uploaded again when you generate.`, 'warn', 6000);
-          }
-        }
-        const item = {
-          blobId, remoteUrl, uploadedAt,
-          name: f.name || `${expectedMedia}.${expectedMedia === 'video' ? 'mp4' : (expectedMedia === 'audio' ? 'mp3' : 'png')}`,
-          media: expectedMedia,
-          size: f.size || 0
-        };
+        const item = await makeUploadItem(f, expectedMedia, { types: sDef.types, maxMB: sDef.maxMB, uploadPath: 'studio-video' });
+        if (!item) continue;
         if (sDef.max === 1) bag[slotId] = [item];
         else bag[slotId].push(item);
         added++;
@@ -420,6 +420,8 @@ async function renderVidSlots() {
   const bag = vidState.slots;
   const token = ++slotRenderToken;
   const cards = [];
+  // speaker masks belong to the photo they were detected on
+  bag.masks = bag.masks.filter(x => !x.for || x.for === itemKey(bag.firstFrame[0]));
 
   for (const sDef of m.slots) {
     const items = bag[sDef.id] || [];
@@ -444,6 +446,7 @@ async function renderVidSlots() {
           <label class="btn-xs" style="border:1px solid var(--line);border-radius:6px;padding:3px 7px;cursor:pointer;background:var(--panel);font-weight:500">
             Upload<input type="file" class="slot-file-in" accept="${acceptAttrForMedia(sDef.media)}" ${sDef.max > 1 ? 'multiple' : ''} hidden>
           </label>
+          ${sDef.detect ? `<button type="button" class="btn-soft btn-xs slot-detect-btn" ${vidState.detecting ? 'disabled' : ''}>${vidState.detecting ? 'Detecting…' : 'Detect speakers (free)'}</button>` : ''}
           <button type="button" class="btn-soft btn-xs slot-pick-btn">From Studio</button>
           <button type="button" class="btn-xs slot-url-toggle">URL</button>
           ${items.length ? '<button type="button" class="btn-ghost btn-xs slot-clear-btn">Clear</button>' : ''}
@@ -476,6 +479,8 @@ async function renderVidSlots() {
       if (picked.length) await addFilesToVidSlot(sDef.id, picked, sDef.media);
     };
     card.querySelector('.slot-pick-btn').onclick = () => openAssetPicker(sDef.id, sDef.media);
+    const detect = card.querySelector('.slot-detect-btn');
+    if (detect) detect.onclick = detectSpeakers;
     card.querySelector('.slot-url-toggle').onclick = () => {
       vidState.urlOpenSlot = isUrlOpen ? null : sDef.id;
       renderVidSlots();
@@ -509,6 +514,7 @@ async function renderVidSlots() {
 
     const strip = card.querySelector('.vid-slot-strip');
     for (const it of items) {
+      if (sDef.timed && it.t === undefined) it.t = Math.max(0, ...items.map(x => Number(x.t) || 0)) + 1;
       const src = (await getBlobObjectUrl(it.blobId)) || it.remoteUrl;
       if (token !== slotRenderToken) return;   // a newer render has started
       const box = document.createElement('div');
@@ -536,7 +542,18 @@ async function renderVidSlots() {
         bag[sDef.id].splice(bag[sDef.id].indexOf(it), 1);
         renderVidSlots();
       };
-      strip.append(box);
+      if (sDef.timed) {
+        const when = document.createElement('label');
+        when.className = 'slot-time';
+        when.innerHTML = `at <input type="number" min="1" step="1" value="${esc(it.t)}" aria-label="Keyframe time in seconds"> s`;
+        when.querySelector('input').oninput = e => {
+          it.t = e.target.value === '' ? '' : Number(e.target.value);
+          validateVidLive();
+        };
+        const wrap = document.createElement('div');
+        wrap.append(box, when);
+        strip.append(wrap);
+      } else strip.append(box);
     }
     cards.push(card);
   }
@@ -547,10 +564,10 @@ async function renderVidSlots() {
 }
 
 // only models whose documentation gives a tag syntax get tag buttons
-function renderVidRefTagBar(visibleSlots) {
+function renderVidRefTagBar(visibleSlots, names = []) {
   const m = getVidModel();
   const bar = $('vidRefTagBar');
-  const tags = [];
+  const tags = [...names];
   for (const s of visibleSlots) {
     const tag = m.refTags?.[s.id];
     if (!tag) continue;
@@ -575,6 +592,57 @@ function renderVidRefTagBar(visibleSlots) {
       validateVidLive();
     };
     bar.append(btn);
+  }
+}
+
+/* --- OMNIHUMAN 1.5: who in the photo is talking (a free Kie task that returns one mask per person) --- */
+function maskUrls(record) {
+  let result = record?.resultJson;
+  if (typeof result === 'string') {
+    try { result = JSON.parse(result); } catch { return []; }
+  }
+  const list = result?.resultObject?.mask_urls;
+  return Array.isArray(list) ? list.filter(u => typeof u === 'string' && u.startsWith('http')) : [];
+}
+
+async function detectSpeakers() {
+  const bag = vidState.slots;
+  const portrait = bag.firstFrame[0];
+  if (vidState.detecting) return;
+  if (!getKey()) return openSettingsModal('key');
+  if (!portrait) return toast('Attach the portrait photo first.', 'warn');
+  const blob = portrait.blobId ? await getBlobRecord(portrait.blobId) : null;
+  const problem = fileProblem(blob, JPG_PNG, 5);
+  if (problem) return toast(`Speaker detection needs a JPG or PNG up to 5 MB (${problem}).`, 'err', 6000);
+
+  // only this button waits: both studios stay usable meanwhile
+  vidState.detecting = true;
+  try {
+    await renderVidSlots();
+    toast('Looking for people in the photo…', '', 4000);
+    const image_url = await ensureFreshRemoteUrl(portrait);
+    const made = await createKieTask({ model: 'omnihuman-1-5/subject-detection', input: { image_url } });
+    const started = Date.now();
+    const urls = maskUrls(await waitForTask(made.taskId, () => Date.now() - started > 3 * 60 * 1000));
+    if (!urls.length) return toast('No person was found in this photo.', 'warn');
+    const masks = [];
+    for (const [i, url] of urls.slice(0, 5).entries()) {
+      // Kie keeps these links for one hour only, so a copy is saved and uploaded again when used
+      const file = await downloadKieFile(url);
+      const blobId = file ? await saveBlob(file, 'image', { label: 'mask' }) : null;
+      masks.push({
+        blobId, remoteUrl: url, name: `speaker-${i + 1}.png`, media: 'image', for: itemKey(portrait),
+        ...(blobId ? { uploadedAt: 0 } : { uploadedAt: Date.now(), expiresAt: Date.now() + 50 * 60 * 1000 })
+      });
+    }
+    bag.masks = masks;
+    await updateStorageStats();
+    toast(`${masks.length} person(s) found. Remove the ones who should stay silent.`, 'ok', 6000);
+  } catch (err) {
+    toast('Speaker detection: ' + err.message, 'err', 7000);
+  } finally {
+    vidState.detecting = false;
+    await renderVidSlots();
   }
 }
 
@@ -605,6 +673,10 @@ function vidComposer(prompt = $('vidPrompt').value.trim()) {
   return {
     chosen: vidChosen(),
     bag: vidState.slots,
+    times: { keyframes: vidState.slots.keyframes.map(x => x.t) },
+    subjects: m.subjects ? vidSubjects(m.key) : [],
+    voices: m.voices ? vidVoices(m.key) : [],
+    omni: m.omni ? omniForRequest(m.key) : { voices: [], characters: [] },
     prompt: m.noPrompt && !customId ? '' : prompt,
     shots: currentShots(),
     taskId: m.needsTaskId ? $('vidTaskIdInput').value.trim() : '',
@@ -617,9 +689,11 @@ function vidComposer(prompt = $('vidPrompt').value.trim()) {
 function validateVidLive() {
   const m = getVidModel();
   const a = vidComposer();
-  const st = resolveVideo(m, a.chosen, a.bag);
+  const st = resolveVideo(m, a.chosen, a.bag, countsOf(a));
 
   paintOptions($('vidOpts'), st.view);
+  $('vidSubjects').hidden = !subjectsOn(m, st.shown);
+  $('vidOmniBlock').hidden = !omniOn(m, st.shown);
   $('vidOptsWrap').hidden = !st.view.some(v => v.on);
   $('vidActiveModelIdBadge').textContent = a.customId || (m.id ? m.id({ o: st.shown, n: st.n }) : m.t2v);
 
@@ -628,7 +702,7 @@ function validateVidLive() {
   $('vidSlotsWrap').hidden = st.slots.length === 0;
   $('vidSwapFramesBtn').hidden = !(visible.has('firstFrame') && visible.has('lastFrame')
     && (vidState.slots.firstFrame.length || vidState.slots.lastFrame.length));
-  renderVidRefTagBar(st.slots);
+  renderVidRefTagBar(st.slots, subjectsOn(m, st.shown) ? [...a.subjects, ...a.voices].filter(x => x.name.trim()).map(x => '@' + x.name.trim()) : []);
 
   $('vidPromptWrap').hidden = !!m.noPrompt && !a.customId;
   const required = !!pick(m.promptRequired, { o: st.shown, n: st.n });
@@ -636,13 +710,13 @@ function validateVidLive() {
   $('vidPromptLabel').textContent = required ? label : `${label} (optional)`;
 
   if (m.quotaLimit) {
-    const q = videoQuota(m, st);
+    const q = videoQuota(m, st, a);
     $('vidQuotaBox').hidden = false;
     $('vidQuotaFill').style.width = Math.min(100, Math.round((q.total / m.quotaLimit) * 100)) + '%';
     $('vidQuotaFill').className = 'vid-quota-fill' + (q.total > m.quotaLimit ? ' over' : (q.total >= m.quotaLimit - 1 ? ' warn' : ''));
     $('vidQuotaLabel').textContent = `${q.total} / ${m.quotaLimit} units`;
     $('vidQuotaLabel').className = 'pill mono' + (q.total > m.quotaLimit ? ' danger' : (q.total > 0 ? ' acc' : ''));
-    $('vidQuotaSub').textContent = `Used: Images ${q.image}u · Videos ${q.video}u (max ${m.quotaLimit} units)`;
+    $('vidQuotaSub').textContent = `Used: Images ${q.image}u · Videos ${q.video}u${q.character ? ` · Characters ${q.character}u` : ''} (max ${m.quotaLimit} units)`;
   } else {
     $('vidQuotaBox').hidden = true;
   }
@@ -674,11 +748,12 @@ function updateVidGoLabel() {
 /* --- UNIFIED STUDIO ASSET PICKER --- */
 let assetPickerTab = 'images';
 
-function openAssetPicker(slotId, media) {
-  vidState.assetPickerTarget = { slotId, media };
-  const m = getVidModel();
-  const sDef = m.slots.find(s => s.id === slotId);
-  $('assetPickerTitle').textContent = `Pick ${media.toUpperCase()} for ${sDef ? sDef.label : slotId}`;
+// picks from earlier results: into a slot, or wherever `custom` = { label, multi, add } says
+function openAssetPicker(slotId, media, custom = null) {
+  const sDef = custom ? null : getVidModel().slots.find(s => s.id === slotId);
+  const target = custom || { label: sDef ? sDef.label : slotId, multi: sDef?.max > 1, add: item => addAssetToVidSlot(slotId, item) };
+  vidState.assetPickerTarget = { ...target, media };
+  $('assetPickerTitle').textContent = `Pick ${media.toUpperCase()} for ${target.label}`;
   $('assetPickerSlotBadge').textContent = media.toUpperCase();
   $('assetPickerSearch').value = '';
   assetPickerTab = media === 'image' ? 'images' : 'videos';
@@ -715,15 +790,13 @@ async function renderAssetPicker() {
         </div>`;
       lazyImage(tile.querySelector('img'), o.blobId, o.url);
       tile.onclick = async () => {
-        await addAssetToVidSlot(target.slotId, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'img'}-${i+1}.png` });
+        await target.add({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'img'}-${i+1}.png`, media: 'image' });
         $('assetPickerModal').hidden = true;
         toast('Attached image from history!', 'ok');
       };
       return tile;
     });
   } else if (assetPickerTab === 'chars') {
-    const m = getVidModel();
-    const sDef = m.slots.find(s => s.id === target.slotId);
     for (const c of state.chars) {
       if (q && !`${c.name} ${c.desc}`.toLowerCase().includes(q)) continue;
       if (!c.refs.length) continue;
@@ -740,7 +813,7 @@ async function renderAssetPicker() {
             <div class="asset-tile-title">${esc(c.name)} #${i + 1}</div>
             <div class="row-between">
               <span class="muted" style="font-size:10.5px">${c.refs.length} total</span>
-              ${(sDef && sDef.max > 1 && i === 0 && c.refs.length > 1) ? '<button type="button" class="btn-soft btn-xs add-all-btn">+ All</button>' : ''}
+              ${(target.multi && i === 0 && c.refs.length > 1) ? '<button type="button" class="btn-soft btn-xs add-all-btn">+ All</button>' : ''}
             </div>
           </div>`;
         const allBtn = tile.querySelector('.add-all-btn');
@@ -749,7 +822,7 @@ async function renderAssetPicker() {
             e.stopPropagation();
             if (target.media !== 'image') return toast('This slot expects ' + target.media + '.', 'warn');
             for (const rr of c.refs) {
-              await addAssetToVidSlot(target.slotId, { blobId: rr.blobId, remoteUrl: rr.remoteUrl, uploadedAt: rr.uploadedAt, name: rr.name || c.name + '.png' });
+              await target.add({ blobId: rr.blobId, remoteUrl: rr.remoteUrl, uploadedAt: rr.uploadedAt, name: rr.name || c.name + '.png', media: 'image' });
             }
             $('assetPickerModal').hidden = true;
             toast(`Attached all ${c.refs.length} refs from "${c.name}"!`, 'ok');
@@ -757,7 +830,7 @@ async function renderAssetPicker() {
         }
         tile.onclick = async () => {
           if (target.media !== 'image') return toast('This slot expects ' + target.media + ', not an image.', 'warn');
-          await addAssetToVidSlot(target.slotId, { blobId: r.blobId, remoteUrl: r.remoteUrl, uploadedAt: r.uploadedAt, name: r.name || c.name + '.png' });
+          await target.add({ blobId: r.blobId, remoteUrl: r.remoteUrl, uploadedAt: r.uploadedAt, name: r.name || c.name + '.png', media: 'image' });
           $('assetPickerModal').hidden = true;
           toast(`Attached ref from "${c.name}"!`, 'ok');
         };
@@ -781,6 +854,7 @@ async function renderAssetPicker() {
       tile.innerHTML = `
         ${oMedia === 'audio'
           ? '<div style="height:95px;display:grid;place-items:center;background:var(--surface-2);font-size:26px">🔊</div>'
+          : oMedia === 'image' ? '<img class="asset-still" alt="">'
           : '<div class="asset-poster"><img alt=""><span class="vid-play">▶</span></div>'}
         <div class="asset-tile-body">
           <div class="asset-tile-title">${esc(h.modelName || 'Media')}</div>
@@ -788,8 +862,10 @@ async function renderAssetPicker() {
         </div>`;
       const poster = tile.querySelector('.asset-poster');
       if (poster) lazyPoster(poster, o.blobId);
+      const still = tile.querySelector('.asset-still');
+      if (still) lazyImage(still, o.blobId, o.url);
       tile.onclick = async () => {
-        await addAssetToVidSlot(target.slotId, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'vid'}-${i+1}.${inferExt(null, o.url)}` });
+        await target.add({ blobId: o.blobId, remoteUrl: o.url, uploadedAt: h.createdAt, name: `${h.modelKey || 'vid'}-${i+1}.${inferExt(null, o.url)}`, media: oMedia });
         $('assetPickerModal').hidden = true;
         toast(`Attached ${oMedia} from Video History!`, 'ok');
       };
@@ -815,8 +891,9 @@ const AUDIO_EXT = ['wav','mp3','m4a','ogg','flac','aac'];
 async function saveVideoResult(job, results) {
   const outputs = [];
   for (const r of results) {
-    const type = AUDIO_EXT.includes(inferExt(null, r.url)) ? 'audio' : job.entry.outputType;
-    outputs.push({ ...(await cacheGeneratedMedia(r.url, type, job.entry.modelKey)), taskId: r.taskId });
+    const type = r.role === 'lastFrame' ? 'image' : AUDIO_EXT.includes(inferExt(null, r.url)) ? 'audio' : job.entry.outputType;
+    const saved = await cacheGeneratedMedia(r.url, type, job.entry.modelKey);
+    outputs.push({ ...saved, taskId: r.taskId, ...(r.label && { label: r.label }), ...(r.role && { role: r.role }) });
   }
   const taskIds = [...new Set(results.map(r => r.taskId).filter(Boolean))];
   const entry = { id: job.id.replace(/^job/, 'vhist'), createdAt: job.createdAt, ...job.entry, taskId: taskIds[0] || '', taskIds, outputs };
@@ -833,59 +910,32 @@ async function cacheGeneratedMedia(origUrl, defaultMediaType = 'video', label = 
   if (!getAutoCacheVideo()) {
     return { url: origUrl, blobId: null, cached: false, mediaType: defaultMediaType };
   }
-  let fetchUrl = origUrl;
-  try {
-    const dl = await api('https://api.kie.ai/api/v1/common/download-url', { url: origUrl });
-    if (typeof dl === 'string' && dl.startsWith('http')) fetchUrl = dl;
-    else if (dl && dl.url) fetchUrl = dl.url;
-  } catch {}
-
-  for (const target of [fetchUrl, origUrl]) {
-    try {
-      const r = await fetch(target);
-      if (!r.ok) continue;
-      const blob = await r.blob();
-      if (blob && blob.size > 0) {
-        const mType = blob.type?.startsWith('audio/') ? 'audio' : (blob.type?.startsWith('video/') ? 'video' : defaultMediaType);
-        const blobId = await saveBlob(blob, mType, { label, made: true });
-        return { url: origUrl, blobId, cached: true, mediaType: mType, size: blob.size };
-      }
-    } catch {}
-  }
-  return { url: origUrl, blobId: null, cached: false, mediaType: defaultMediaType };
+  const blob = await downloadKieFile(origUrl);
+  if (!blob) return { url: origUrl, blobId: null, cached: false, mediaType: defaultMediaType };
+  const mType = blob.type?.startsWith('audio/') ? 'audio' : (blob.type?.startsWith('video/') ? 'video' : defaultMediaType);
+  const blobId = await saveBlob(blob, mType, { label, made: true });
+  return { url: origUrl, blobId, cached: true, mediaType: mType, size: blob.size };
 }
 
 async function manualCacheOutput(h, outIdx) {
   const o = h.outputs[outIdx];
   if (!o || !o.url) return false;
   toast('Downloading and saving on this device…', '', 2500);
-  let fetchUrl = o.url;
-  try {
-    const dl = await api('https://api.kie.ai/api/v1/common/download-url', { url: o.url });
-    if (typeof dl === 'string' && dl.startsWith('http')) fetchUrl = dl;
-    else if (dl && dl.url) fetchUrl = dl.url;
-  } catch {}
-  for (const target of [fetchUrl, o.url]) {
-    try {
-      const r = await fetch(target);
-      if (!r.ok) continue;
-      const blob = await r.blob();
-      if (blob && blob.size > 0) {
-        const mType = blob.type?.startsWith('audio/') ? 'audio' : (blob.type?.startsWith('video/') ? 'video' : (h.outputType || 'video'));
-        o.blobId = await saveBlob(blob, mType, { label: h.modelKey, made: true });
-        o.cached = true;
-        o.size = blob.size;
-        o.mediaType = mType;
-        await dbPut('video_history', h);
-        await renderVidHistory();
-        await updateStorageStats();
-        toast(`Cached locally (${formatBytes(blob.size)})!`, 'ok');
-        return true;
-      }
-    } catch {}
+  const blob = await downloadKieFile(o.url);
+  if (!blob) {
+    toast('Could not cache locally (CORS or expired URL). Use Open Tab ↗ to download.', 'err', 5000);
+    return false;
   }
-  toast('Could not cache locally (CORS or expired URL). Use Open Tab ↗ to download.', 'err', 5000);
-  return false;
+  const mType = blob.type?.startsWith('audio/') ? 'audio' : (blob.type?.startsWith('video/') ? 'video' : (o.mediaType || h.outputType || 'video'));
+  o.blobId = await saveBlob(blob, mType, { label: h.modelKey, made: true });
+  o.cached = true;
+  o.size = blob.size;
+  o.mediaType = mType;
+  await dbPut('video_history', h);
+  await renderVidHistory();
+  await updateStorageStats();
+  toast(`Cached locally (${formatBytes(blob.size)})!`, 'ok');
+  return true;
 }
 
 async function runVideoGeneration() {
@@ -898,7 +948,7 @@ async function runVideoGeneration() {
   }
 
   const composer = vidComposer();
-  const st = resolveVideo(m, composer.chosen, composer.bag);
+  const st = resolveVideo(m, composer.chosen, composer.bag, countsOf(composer));
   // Kling multi-shot sends the shots themselves; other models get the storyboard as prompt text
   if (!composer.prompt && !st.shown.multi_shots && !m.noPrompt && vidState.vidMode === 'storyboard') {
     composer.prompt = compileStoryboardText();
@@ -910,6 +960,7 @@ async function runVideoGeneration() {
   }
   const warns = videoWarnings(m, composer).filter(w => !w.startsWith('Note:'));
   if (warns.length) return toast(warns[0], 'err');
+  if (vidState.detecting && m.slots?.some(s => s.detect)) return toast('Speaker detection is still running.', 'warn');
 
   // read everything before the first await, so switching model meanwhile changes nothing
   let extra, callbackUrl;
@@ -919,7 +970,12 @@ async function runVideoGeneration() {
   } catch (e) {
     return toast('Extra JSON: ' + e.message, 'err');
   }
-  const snapshot = { ...composer, chosen: { ...composer.chosen }, extra, callbackUrl };
+  const useSubjects = subjectsOn(m, st.shown);
+  const snapshot = {
+    ...composer, chosen: { ...composer.chosen }, extra, callbackUrl,
+    subjects: useSubjects ? composer.subjects.map(s => ({ ...s, images: [...s.images] })) : [],
+    voices: useSubjects ? composer.voices.map(v => ({ ...v })) : []
+  };
   const files = st.slots.map(s => ({ slot: s, items: [...(composer.bag[s.id] || [])] }));
   const extraJson = $('vidExtra').value.trim();
   const category = vidState.category;
@@ -943,7 +999,11 @@ async function runVideoGeneration() {
   try {
     if (!snapshot.customId) {
       for (const { slot, items } of files) await checkFiles(items, slot.types, slot.maxMB, slot.label, m.name);
+      if (snapshot.subjects.length) await checkSubjectFiles(m.subjects, snapshot.subjects, m.name);
     }
+    if (snapshot.subjects.length || snapshot.voices.length) $('vidJobStatusText').textContent = 'Preparing elements…';
+    const subjects = await subjectUrls(snapshot.subjects);
+    const voices = await voiceUrls(snapshot.voices);
     const urls = {};
     for (const { slot, items } of files) {
       urls[slot.id] = [];
@@ -954,7 +1014,7 @@ async function runVideoGeneration() {
     }
     if (vidState.pollingAbort) throw new Error('Stopped before the task was created.');
 
-    const req = buildVideoRequest(m, { ...snapshot, bag: urls });
+    const req = buildVideoRequest(m, { ...snapshot, bag: urls, subjects, voices });
     $('vidJobStatusText').textContent = count > 1
       ? `Launching ${count} parallel jobs on ${req.modelId}…`
       : `Submitting task to ${req.modelId}…`;
@@ -965,7 +1025,8 @@ async function runVideoGeneration() {
         modelKey: m.key, modelId: req.modelId, modelName: m.name, category,
         apiType: 'jobs', outputType: m.outputType || 'video',
         variations: count > 1 ? count : 1, prompt: snapshot.prompt,
-        options: st.shown, extraJson, sourceTaskId: snapshot.taskId
+        options: st.shown, extraJson, sourceTaskId: snapshot.taskId,
+        ...(m.omni && { omni: { voices: [...snapshot.omni.voices], characters: snapshot.omni.characters.map(x => x.id) } })
       }
     };
     const res = await runJob(job, {
@@ -981,10 +1042,11 @@ async function runVideoGeneration() {
 
     const anyUncached = res.outputs.some(o => !o.cached);
     const errNote = res.errors.length ? ` (${res.errors.length} failed: ${res.errors[0]})` : '';
+    const lastFrames = res.outputs.filter(o => o.role === 'lastFrame').length;
     toast(
       anyUncached
         ? `Done! Saved ${res.outputs.length} output(s)${errNote} (remote URL; click Cache to save it on this device).`
-        : `Done! Saved ${res.outputs.length} ${m.outputType || 'video'}(s) on this device${errNote}.`,
+        : `Done! Saved ${res.outputs.length - lastFrames} ${m.outputType || 'video'}(s)${lastFrames ? ' and the last frame' : ''} on this device${errNote}.`,
       res.errors.length ? 'warn' : 'ok',
       4500
     );

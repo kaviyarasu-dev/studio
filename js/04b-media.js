@@ -148,6 +148,9 @@ function blobIdsInUse() {
   for (const c of state.chars) (c.refs || []).forEach(add);
   state.refs.forEach(add);
   for (const slots of [vidState.slots, ...Object.values(vidState.slotsByModel)]) Object.values(slots).flat().forEach(add);
+  for (const list of [...Object.values(state.subjectsByModel), ...Object.values(vidState.subjectsByModel)]) subjectFiles(list).forEach(add);
+  Object.values(vidState.voicesByModel).flat().forEach(v => add(v.audio));
+  omniList('characters').forEach(add);
   return used;
 }
 

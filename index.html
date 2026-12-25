@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kie Studio v9 — Image & Video Studio</title>
-<link rel="stylesheet" href="css/base.css?v=2">
-<link rel="stylesheet" href="css/layout.css?v=2">
-<link rel="stylesheet" href="css/gallery.css?v=2">
-<link rel="stylesheet" href="css/modals.css?v=2">
-<link rel="stylesheet" href="css/video.css?v=2">
+<link rel="stylesheet" href="css/base.css?v=3">
+<link rel="stylesheet" href="css/layout.css?v=3">
+<link rel="stylesheet" href="css/gallery.css?v=3">
+<link rel="stylesheet" href="css/modals.css?v=3">
+<link rel="stylesheet" href="css/video.css?v=3">
 </head>
 <body>
 <div class="app-shell">
@@ -189,6 +189,9 @@
           </label>
           <div id="refs" class="thumb-strip" hidden></div>
         </div>
+
+        <!-- 4B. ELEMENTS (@name), only for models that take them -->
+        <div id="imgSubjects" class="subjects-block" hidden></div>
 
         <!-- 5. MODEL OPTIONS -->
         <div id="optsWrap">
@@ -400,6 +403,25 @@
             <button type="button" id="vidSwapFramesBtn" class="btn-ghost btn-xs" hidden title="Swap First Frame & Last Frame">⇄ Swap First / Last</button>
           </div>
           <div id="vidSlotsContainer" class="vid-slots-stack"></div>
+        </div>
+
+        <!-- 6B. ELEMENTS & VOICES (@name), only for models that take them -->
+        <div id="vidSubjects" class="subjects-block" hidden></div>
+
+        <!-- 6C. GEMINI OMNI VOICES & CHARACTERS -->
+        <div id="vidOmniBlock" class="sub-card" hidden>
+          <div class="row-between">
+            <span class="block-title">Gemini Voices &amp; Characters</span>
+            <button type="button" id="omniOpenBtn" class="btn-soft btn-xs">Create / Manage</button>
+          </div>
+          <div id="omniVoiceRow" class="field">
+            <span class="muted">Voices <span class="omni-count mono"></span></span>
+            <div id="omniVoiceChips" class="row"></div>
+          </div>
+          <div id="omniCharRow" class="field">
+            <span class="muted">Characters <span class="omni-count mono"></span></span>
+            <div id="omniCharChips" class="row"></div>
+          </div>
         </div>
 
         <!-- 7. MODEL OPTIONS -->
@@ -1012,6 +1034,39 @@
   </div>
 </div>
 
+<div id="omniModal" class="modal-backdrop" hidden>
+  <div class="modal md">
+    <div class="modal-head">
+      <div class="modal-head-title"><span>Gemini Voices &amp; Characters</span><span class="pill ok">Free on Kie</span></div>
+      <button type="button" id="omniCloseBtn" class="btn-sm">Close <span class="kbd">Esc</span></button>
+    </div>
+    <div class="modal-body">
+      <div class="muted">Kie returns an ID for each one. This device remembers it, so you can tick it in Gemini Omni video models.</div>
+      <div class="omni-forms">
+        <div class="sub-card">
+          <span class="block-title">New voice</span>
+          <div class="field"><label for="omniPreset">Base voice</label><select id="omniPreset"></select></div>
+          <div class="field"><label for="omniVoiceName">Name</label><input id="omniVoiceName" type="text" maxlength="210" placeholder="e.g. Calm narrator"></div>
+          <div class="field"><label for="omniVoiceDesc">How it should sound (optional)</label><textarea id="omniVoiceDesc" rows="2" maxlength="20000" placeholder="Slow, warm, slightly low…"></textarea></div>
+          <div class="field"><label for="omniVoiceLine">Example line (optional)</label><input id="omniVoiceLine" type="text" maxlength="120" placeholder="Hello, I am Adam"></div>
+          <button type="button" id="omniVoiceCreate" class="btn-primary btn-sm">Create voice</button>
+        </div>
+        <div class="sub-card">
+          <span class="block-title">New character</span>
+          <div class="field"><label for="omniCharName">Name</label><input id="omniCharName" type="text" maxlength="100"></div>
+          <div class="field"><label for="omniCharDesc">Description</label><textarea id="omniCharDesc" rows="2" placeholder="Looks, clothes, manner…"></textarea></div>
+          <div class="field"><label for="omniPortrait">Portrait photo (max 20 MB)</label><input id="omniPortrait" type="file" accept="image/png,image/jpeg,image/webp"></div>
+          <div class="field"><label for="omniBody">Full-body photo (optional; then it takes 2 image places)</label><input id="omniBody" type="file" accept="image/png,image/jpeg,image/webp"></div>
+          <div class="field"><span class="muted">Voices for this character (optional)</span><div id="omniCharVoices" class="row"></div></div>
+          <button type="button" id="omniCharCreate" class="btn-primary btn-sm">Create character</button>
+        </div>
+      </div>
+      <span class="block-title">Saved on this device</span>
+      <div id="omniItems" class="omni-items"></div>
+    </div>
+  </div>
+</div>
+
 <!-- FLOATING TOAST NOTIFICATIONS -->
 <div id="deleteModal" class="modal-backdrop" hidden>
   <div class="modal sm">
@@ -1029,24 +1084,26 @@
 
 <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-<script src="js/01-core.js?v=2"></script>
-<script src="js/02-image-models.js?v=2"></script>
-<script src="js/03-storage.js?v=2"></script>
-<script src="js/03b-folder.js?v=2"></script>
-<script src="js/04-zip.js?v=2"></script>
-<script src="js/04b-media.js?v=2"></script>
-<script src="js/05-state-ui.js?v=2"></script>
-<script src="js/06-api.js?v=2"></script>
-<script src="js/07-image-composer.js?v=2"></script>
-<script src="js/08-image-tools.js?v=2"></script>
-<script src="js/09-image-gallery.js?v=2"></script>
-<script src="js/10-image-events.js?v=2"></script>
-<script src="js/11-video-models.js?v=2"></script>
-<script src="js/12-model-engine.js?v=2"></script>
-<script src="js/13-jobs.js?v=2"></script>
-<script src="js/14-video-studio.js?v=2"></script>
-<script src="js/15-video-gallery.js?v=2"></script>
-<script src="js/16-app.js?v=2"></script>
+<script src="js/01-core.js?v=3"></script>
+<script src="js/02-image-models.js?v=3"></script>
+<script src="js/03-storage.js?v=3"></script>
+<script src="js/03b-folder.js?v=3"></script>
+<script src="js/04-zip.js?v=3"></script>
+<script src="js/04b-media.js?v=3"></script>
+<script src="js/05-state-ui.js?v=3"></script>
+<script src="js/06-api.js?v=3"></script>
+<script src="js/07-image-composer.js?v=3"></script>
+<script src="js/08-image-tools.js?v=3"></script>
+<script src="js/09-image-gallery.js?v=3"></script>
+<script src="js/10-image-events.js?v=3"></script>
+<script src="js/11-video-models.js?v=3"></script>
+<script src="js/12-model-engine.js?v=3"></script>
+<script src="js/12b-subjects.js?v=3"></script>
+<script src="js/13-jobs.js?v=3"></script>
+<script src="js/14-video-studio.js?v=3"></script>
+<script src="js/14b-omni.js?v=3"></script>
+<script src="js/15-video-gallery.js?v=3"></script>
+<script src="js/16-app.js?v=3"></script>
 </body>
 </html>
  

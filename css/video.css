@@ -27,6 +27,63 @@
   box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3);
 }
 
+/* Elements (@name) and Gemini voices & characters */
+.subjects-block { display: flex; flex-direction: column; gap: 8px; }
+.subjects-block .block-label { margin: 0; }
+.subjects-block .block-label select { font-size: 11.5px; padding: 3px 6px; max-width: 150px; width: auto; }
+.subject-note { font-size: 11px; }
+.subject-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.subject-card input[type="text"] { font-size: 12px; padding: 6px 9px; min-width: 0; }
+.subject-card .input-group select { font-size: 11.5px; width: auto; padding: 5px 6px; }
+.subject-card .vid-slot-strip { grid-template-columns: repeat(4, 1fr); }
+.subject-card .vid-slot-item.is-img .s-x { position: absolute; top: 3px; right: 3px; }
+.subject-card .row { gap: 6px; }
+.file-btn {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  background: var(--panel);
+  font-weight: 500;
+}
+.subject-file video, .subject-file audio { flex: 1 1 160px; min-width: 0; max-height: 110px; }
+.subject-file audio { height: 30px; }
+.subject-trim { font-size: 11px; }
+.subject-trim input { width: 68px; padding: 3px 6px; font-size: 12px; }
+.slot-time { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 11px; color: var(--muted); }
+.slot-time input { width: 54px; padding: 3px 5px; font-size: 12px; }
+.omni-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--panel);
+  font-size: 12px;
+}
+.omni-chip.on { border-color: var(--acc); background: var(--acc-soft); }
+.omni-chip img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; }
+.omni-chip span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.omni-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+.omni-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.omni-items { display: flex; flex-direction: column; gap: 8px; }
+.omni-item { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.omni-item img, .omni-icon { width: 38px; height: 38px; border-radius: 8px; object-fit: cover; display: grid; place-items: center; }
+.omni-item-info { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; }
+.omni-item-info .mono { font-size: 10.5px; word-break: break-all; }
+.vid-still { display: block; width: 100%; max-height: 290px; object-fit: contain; background: #000; }
+.asset-still { height: 95px; }
+
 /* Video Slots */
 .vid-slots-stack {
   display: flex;

@@ -20,6 +20,15 @@ const optText   = (k, label, placeholder='', x = {}) => ({ k, label, type: 'text
 const JPG_PNG = ['image/jpeg','image/png'];
 const JPG_PNG_WEBP = ['image/jpeg','image/png','image/webp'];
 
+// Kling "element": a character or object the prompt calls by @name (used by the image and video models)
+const klingElement = s => ({
+  name: s.name.trim(),
+  ...(s.video ? { video_url: s.video } : { image_urls: s.images }),
+  ...(s.tag && !s.video ? { tag: s.tag } : {}),
+  ...(s.desc.trim() ? { description: s.desc.trim() } : {}),
+  ...(s.audio ? { voice_url: s.audio } : {})
+});
+
 const SD_RATIOS = ['1:1','4:3','3:4','16:9','9:16','2:3','3:2','21:9'];
 const FLUX3_RATIOS = ['1:1','4:3','3:4','3:2','2:3','16:9','9:16','21:9','9:21'];
 const FLUX2_RATIOS = ['1:1','4:3','3:4','16:9','9:16','3:2','2:3'];
@@ -517,6 +526,11 @@ const MODELS = [
       optSelect('mode','Mode',['default','series'],'default'),
       optNum('count','Images (default: 1–9 · series: 2–10)',1,10,1,1,{ int: true })
     ],
+    subjects: {
+      field: 'elements', max: 10, tag: true, descMax: 100, imageTypes: JPG_PNG, imageMB: 20,
+      check: (list, voices, n) => n.refs + list.length > 10 ? `Reference images and elements together: at most 10 (now ${n.refs + list.length}).` : null,
+      toApi: klingElement
+    },
     validate(c) {
       const n = Number(c.o.count || 1);
       if (c.o.mode === 'series' && n < 2) return 'Series mode needs 2–10 images.';
@@ -646,12 +660,20 @@ const MODELS = [
     maxPrompt: 2000,
     promptRequired: false,
     options: [
-      optSelect('num_layers','Number of Layers',['auto','3','4','5','6'],'4',{ ui: true }),
+      optSelect('num_layers','Number of Layers',['auto','3','4','5','6'],'4',{ ui: true, showIf: c => !c.o.layer_prompts }),
       optSelect('resolution','Resolution',['1K','2K','4K','8K'],'1K'),
-      optSelect('aspect_ratio','Aspect Ratio',R_NB2,'auto')
+      optSelect('aspect_ratio','Aspect Ratio',R_NB2,'auto'),
+      optText('layer_prompts','Describe each layer (optional: 3–6 lines, first line = background)','the plain background\nthe woman\nthe title text',{ multiline: true })
     ],
+    validate(c) {
+      if (!c.o.layer_prompts) return null;
+      const lines = layerLines(c.o.layer_prompts);
+      if (lines.length < 3 || lines.length > 6) return `Layer descriptions: write 3 to 6 lines, or leave it empty (now ${lines.length}).`;
+      return lines.some(x => x.length > 500) ? 'Each layer description can be at most 500 characters.' : null;
+    },
     finish(input, c) {
-      if (c.o.num_layers && c.o.num_layers !== 'auto') input.num_layers = Number(c.o.num_layers);
+      if (input.layer_prompts) input.layer_prompts = layerLines(input.layer_prompts);
+      else if (c.o.num_layers && c.o.num_layers !== 'auto') input.num_layers = Number(c.o.num_layers);
     }
   },
   {
@@ -733,6 +755,9 @@ const MODELS = [
   }
 ];
 
+function layerLines(text) {
+  return String(text || '').split('\n').map(x => x.trim()).filter(Boolean);
+}
 function splitObjects(text) {
   return String(text || '').split(/[,\n]/).map(s => s.trim()).filter(Boolean);
 }

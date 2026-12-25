@@ -17,6 +17,10 @@ async function reloadDataFromDB() {
   await renderHistory();
   await renderVidHistory();
   refreshVidTaskIdPicker();
+  // the saved characters and the Gemini thumbnails are readable only now
+  renderImageSubjects();
+  renderVidSubjects();
+  renderOmniBlock();
   await updateStorageStats();
 }
 
@@ -391,6 +395,7 @@ function bindEvents() {
       chosen: { ...chosenOf() }, options: collectOptions(),
       extra, extraJson: $('extra').value.trim(),
       customId, customRefField: $('customRefField').value.trim(),
+      subjects: imageSubjects(m).map(s => ({ ...s, images: [...s.images] })),
       charId, newChar, endPrompt
     };
 
@@ -406,10 +411,14 @@ function bindEvents() {
           const first = res1.outputs[0];
           const startRef = { ref: { blobId: first.blobId, remoteUrl: first.url, uploadedAt: Date.now(), name: 'start-frame.png' }, onPersist: null };
           // the start frame must fit inside the model's limit, so it takes the place of the last extra reference
-          const max = m.singleRef ? 1 : m.maxRefs;
-          const endQueue = !customId && refQueue.length + 1 > max ? [...refQueue.slice(0, max - 1), startRef] : [...refQueue, startRef];
-          await runGenerationGroup(endText, endQueue,
-            { ...plan, modelName: m.name + ' (End Frame)', charId: '', newChar: null, endPrompt: '', startHistId: res1.histEntry.id }, 1);
+          const max = (m.singleRef ? 1 : m.maxRefs) - plan.subjects.length;   // elements take places too
+          if (!customId && max < 1) {
+            toast(`End frame not generated: with ${plan.subjects.length} elements, ${m.name} has no place left for the start frame.`, 'warn', 6000);
+          } else {
+            const endQueue = !customId && refQueue.length + 1 > max ? [...refQueue.slice(0, max - 1), startRef] : [...refQueue, startRef];
+            await runGenerationGroup(endText, endQueue,
+              { ...plan, modelName: m.name + ' (End Frame)', charId: '', newChar: null, endPrompt: '', startHistId: res1.histEntry.id }, 1);
+          }
         }
       }
 
@@ -418,7 +427,7 @@ function bindEvents() {
       toast(
         anyUncached
           ? `Done! Saved ${res1.outputs.length} output(s)${errNote} (URL fallback used).`
-          : `Done! Saved ${res1.outputs.length} image(s) locally to IndexedDB${errNote}.`,
+          : `Done! Saved ${res1.outputs.length} image(s) on this device${errNote}.`,
         res1.errors.length ? 'warn' : 'ok',
         4200
       );
@@ -445,7 +454,7 @@ function bindEvents() {
       return;
     }
     if (mod && e.key === 'Enter') {
-      const noModal = $('modelPickerModal').hidden && $('vidModelPickerModal').hidden && $('lightboxModal').hidden && $('vidLightboxModal').hidden && $('assetPickerModal').hidden && $('settingsModal').hidden && $('maskModal').hidden && $('layerModal').hidden && $('deleteModal').hidden;
+      const noModal = $('modelPickerModal').hidden && $('vidModelPickerModal').hidden && $('lightboxModal').hidden && $('vidLightboxModal').hidden && $('assetPickerModal').hidden && $('settingsModal').hidden && $('maskModal').hidden && $('layerModal').hidden && $('deleteModal').hidden && $('omniModal').hidden;
       if (noModal) {
         e.preventDefault();
         if (vidState.activeStudio === 'video') {
@@ -458,6 +467,7 @@ function bindEvents() {
     }
     if (e.key === 'Escape') {
       if (!$('deleteModal').hidden) { $('delCancel').click(); return; }
+      if (!$('omniModal').hidden) { $('omniModal').hidden = true; return; }
       if (!$('assetPickerModal').hidden) { $('assetPickerModal').hidden = true; return; }
       if (!$('charPickerModal').hidden) { $('charPickerModal').hidden = true; return; }
       if (!$('vidLightboxModal').hidden) { $('vlbVideo').pause(); $('vlbAudio').pause(); $('vidLightboxModal').hidden = true; return; }
