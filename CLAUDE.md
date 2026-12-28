@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Kie Character Studio: a browser-only page for generating images, video and audio through the Kie.ai API, with a Claude prompt enhancer. Plain HTML, CSS and JS with no build step, no `package.json` and no git here. The users' API keys are typed into the page and kept in `localStorage`. It must work in Chrome on a Windows computer and on an Android phone.
+Kie Character Studio: a browser-only page for generating images, video and audio through the Kie.ai API, with a Claude prompt enhancer and an Agent chat panel that sets the composer up. Plain HTML, CSS and JS with no build step, no `package.json` and no git here. The users' API keys are typed into the page and kept in `localStorage`. It must work in Chrome on a Windows computer and on an Android phone.
 
 This folder is the source of the live site: https://kaviyarasu-dev.github.io/studio/
 
@@ -35,7 +35,10 @@ node "$T\browser-test.mjs"           # every model and the main flows, opened as
 node "$T\browser-test.mjs" --http    # the same, served as GitHub Pages would
 node "$T\folder-run.mjs"             # save folder, previews, paging, delete, old-history import
 node "$T\stage3-run.mjs"             # elements, voices, Gemini tool, layers, model-specific inputs
+node "$T\agent-run.mjs"              # Agent panel and skills, with a fake Claude too
 ```
+
+`agent-run.mjs` currently stops at the video crew check, because headless Chrome cannot play the clip recorded there. To run the checks after it, run a scratch copy (with `load.mjs` next to it) without that block.
 
 There is no way to run a single case: each script is one long scenario with shared state. Run the script that covers your change. `browser-test.mjs` and `stage3-run.mjs` also accept a page URL (e.g. the live site).
 
@@ -81,9 +84,34 @@ A task is never created again after an unclear failure, because that could charg
 
 Kie's uploaded files expire after about a day, so pass attachments through `ensureFreshRemoteUrl`, which uploads the local copy again.
 
+### Content Security Policy
+
+`index.html` allows only script files from the site itself (`script-src 'self'`). Inline `<script>` tags, `onclick="…"` attributes and `eval` are blocked, so bind events in JS. A script from another host would need the policy changed.
+
+### The Agent panel
+
+A chat that calls the Claude API straight from the browser (`ANTHROPIC_MODEL` in `05-state-ui.js`). Files:
+
+- `17-agent-guide.js`: `AGENT_GUIDE` (which model for which job) and `AGENT_APP_GUIDE` (how the app works).
+- `17b-agent-skill-library.js`: the ready-made skills.
+- `18-agent-tools.js`: the tools, the system prompt, and Apply/Undo on the composer.
+- `18b-agent-skills.js`, `18c-agent-skills-ui.js`: the skill library, SKILL.md/.zip files and the "/" menu.
+- `19-agent-chat.js`: chats, memory, the request and the panel. Styles are in `css/agent.css`.
+
+Rules that are easy to break:
+
+- **A new or changed app feature needs a line in `AGENT_APP_GUIDE`**, or the agent does not know about it.
+- The agent never generates. It proposes a setup, and the user presses Apply and then Generate.
+- Skills are text only; nothing in them is run. A skill the agent writes is saved only when the user presses Save.
+- Keep the order and text of `AGENT_TOOLS` the same between requests (prompt cache and thinking blocks).
+- The system prompt is written once when a chat starts, so guide and memory changes reach new chats only.
+- Prompt writing rules are shared with Enhance (`promptRulesForAgent` in `06-enhance-rules.js`).
+- `check_video` is the agent's only look at history, one video at a time. The user turned down wider access to history, results and composer warnings; do not add it unless asked.
+
 ### Storage
 
 - The IndexedDB `kie_character_studio_v2` is shared with the older single-file studios when opened as a file. Do not bump its version or change record shapes incompatibly.
 - A `blobs` record holds either the bytes (`blob`) or a `path` inside the user's chosen folder. Read through `getBlobRecord` / `getBlobObjectUrl` and write through `saveBlob`, never `rec.blob` directly.
 - The folder handle lives in a second database, `kie_studio_folder`.
 - Storage access can throw (a page opened from a phone's file manager), so reads are wrapped.
+- The Agent has its own databases: `kie_studio_agent` (chats, files, memory) and `kie_studio_skills`. Full Backup carries skills, but not chats or memory.
