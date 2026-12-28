@@ -2,10 +2,8 @@
 /* =========================
    AGENT: chats, memory, the Claude request and the side panel
    ========================= */
-const AGENT_EFFORT = 'medium';
-const AGENT_MAX_ROUNDS = 8;      // tool rounds for one message
+const AGENT_MAX_ROUNDS = 16;     // tool rounds for one message
 const AGENT_IMAGE_SIDE = 1568;   // longest side of the copy sent to Claude
-const AGENT_RATES = { input: 2, write: 2.5, read: 0.1, output: 10 };   // USD per 1M tokens, Sonnet 5.6
 
 const agentState = {
   db: null,
@@ -50,7 +48,8 @@ async function agentSaveChat(chat) {
 }
 
 /* ---------- the request ---------- */
-async function agentRequest(chat, signal, onText) {
+// `picked` = { model, effort } from the two choices under the chat
+async function agentRequest(chat, picked, signal, onText) {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     signal,
@@ -62,13 +61,13 @@ async function agentRequest(chat, signal, onText) {
       'content-type': 'application/json'
     },
     body: JSON.stringify({
-      model: ANTHROPIC_MODEL,
-      max_tokens: 32000,
+      model: picked.model.id,
+      max_tokens: ['xhigh', 'max'].includes(picked.effort) ? 64000 : 32000,
       stream: true,
-      // after an app update the tool list can differ from the one an old chat was written with
+      // after an app update or a model change, earlier thinking can be unreadable; it is then left out
       thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } },
-      output_config: { effort: AGENT_EFFORT },
-      fallbacks: 'default',
+      output_config: { effort: picked.effort },
+      ...(picked.model.fallback && { fallbacks: 'default' }),
       cache_control: { type: 'ephemeral' },
       system: [{ type: 'text', text: chat.system, cache_control: { type: 'ephemeral' } }],
       tools: AGENT_TOOLS,
@@ -79,51 +78,7 @@ async function agentRequest(chat, signal, onText) {
     const j = await res.json().catch(() => ({}));
     throw new Error(j.error?.message || `Anthropic API error (${res.status})`);
   }
-
-  const reply = { content: [], stopReason: '', usage: {}, badInputs: new Set() };
-  const partial = {};
-  let finished = false;
-  const addUsage = usage => {
-    for (const [k, v] of Object.entries(usage || {})) if (typeof v === 'number') reply.usage[k] = v;
-  };
-  const handle = ev => {
-    if (ev.type === 'error') throw new Error(ev.error?.message || 'Anthropic stream error');
-    if (ev.type === 'message_start') addUsage(ev.message?.usage);
-    else if (ev.type === 'content_block_start') reply.content[ev.index] = { ...ev.content_block };
-    else if (ev.type === 'content_block_delta') {
-      const block = reply.content[ev.index], d = ev.delta;
-      if (d.type === 'text_delta') { block.text += d.text; onText(d.text); }
-      else if (d.type === 'input_json_delta') partial[ev.index] = (partial[ev.index] || '') + d.partial_json;
-      else if (d.type === 'thinking_delta') block.thinking = (block.thinking || '') + d.thinking;
-      else if (d.type === 'signature_delta') block.signature = d.signature;
-    } else if (ev.type === 'content_block_stop') {
-      const block = reply.content[ev.index];
-      if (block.type !== 'tool_use' || !partial[ev.index]) return;
-      try { block.input = JSON.parse(partial[ev.index]); }
-      catch { block.input = {}; reply.badInputs.add(block.id); }
-    } else if (ev.type === 'message_delta') {
-      reply.stopReason = ev.delta?.stop_reason || reply.stopReason;
-      addUsage(ev.usage);
-    } else if (ev.type === 'message_stop') finished = true;
-  };
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    buffer += done ? '\n\n' : decoder.decode(value, { stream: true });
-    const events = buffer.split(/\r?\n\r?\n/);
-    buffer = events.pop();
-    for (const event of events) {
-      const data = event.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('');
-      if (data.trim()) handle(JSON.parse(data));
-    }
-    if (done) break;
-  }
-  if (!finished) throw new Error('The connection dropped before the reply was complete.');
-  reply.content = reply.content.filter(Boolean);
-  return reply;
+  return claudeReadStream(res, onText);
 }
 
 // what goes back to the API as this assistant turn
@@ -133,12 +88,19 @@ function agentEchoContent(content) {
     && !(b.type === 'text' && !b.text));
 }
 
-function agentAddCost(chat, u) {
-  chat.cost = (chat.cost || 0) + ((u.input_tokens || 0) * AGENT_RATES.input + (u.cache_creation_input_tokens || 0) * AGENT_RATES.write
-    + (u.cache_read_input_tokens || 0) * AGENT_RATES.read + (u.output_tokens || 0) * AGENT_RATES.output) / 1e6;
+// an estimate at the price of the model that answered
+function agentAddCost(chat, u, model = claudeChoice('agent').model) {
+  const size = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+  const rates = model.longRates && size > model.longRates.over ? model.longRates : model.rates;
+  chat.cost = (chat.cost || 0) + ((u.input_tokens || 0) * rates.input + (u.cache_creation_input_tokens || 0) * rates.write
+    + (u.cache_read_input_tokens || 0) * rates.read + (u.output_tokens || 0) * rates.output) / 1e6;
 }
 
 /* ---------- tools ---------- */
+// what the user typed themselves in this chat
+const agentUserText = chat => chat.messages.filter(m => m.role === 'user' && m.content[0]?.type !== 'tool_result')
+  .map(m => m.content.at(-1)?.text || '').join('\n');
+
 async function agentRunTool(chat, block) {
   const input = block.input && typeof block.input === 'object' ? block.input : {};
   const chatImages = chat.files.map(f => f.n);
@@ -150,7 +112,8 @@ async function agentRunTool(chat, block) {
     if (!keys.length) return failed({ error: 'Give "keys" as a list of model keys.' });
     return done(keys.map(input.studio === 'video' ? agentVideoDetails : agentImageDetails));
   }
-  if (block.name === 'get_studio_state') return done(agentStudioState());
+  if (block.name === 'get_studio_state') return done(agentStudioState(chat));
+  if (block.name === 'get_history') return done(agentHistory(input));
   if (['load_skill', 'read_skill_file', 'save_skill'].includes(block.name)) return agentRunSkillTool(chat, block, input, done, failed);
   if (block.name === 'check_video') {
     const videos = agentVideos();
@@ -161,7 +124,7 @@ async function agentRunTool(chat, block) {
     if (!found) {
       agentState.liveText = 'Watching the video…';
       agentPaintLive();
-      found = await agentUnlessStopped(reviewResult(h, o, usage => agentAddCost(chat, usage)), agentState.busy.signal);
+      found = await agentUnlessStopped(reviewResult(h, o, (usage, model) => agentAddCost(chat, usage, model)), agentState.busy.signal);
     }
     const problems = crewProblems(found.out, found.roles, false)
       .map(p => ({ who: p.name, kind: p.kind, problem: p.problem, fix: p.suggestion, setting: p.setting || undefined, value: p.value || undefined }));
@@ -173,10 +136,17 @@ async function agentRunTool(chat, block) {
     });
   }
   if (block.name === 'propose_image_setup' || block.name === 'propose_video_setup') {
-    const check = (block.name === 'propose_image_setup' ? agentCheckImage : agentCheckVideo)(input, chatImages);
-    if (check.errors.length) return failed({ errors: check.errors, still_needed: check.todo });
-    chat.cards[block.id] = { setup: check.setup, todo: check.todo, status: 'ready' };
-    return done({ card: 'shown to the user', still_needed: check.todo });
+    const check = block.name === 'propose_image_setup' ? agentCheckImage : agentCheckVideo;
+    const result = await check(input, chatImages, { userText: agentUserText(chat) });
+    if (result.errors.length) return failed({ errors: result.errors, still_needed: result.todo });
+    chat.cards[block.id] = { setup: result.setup, todo: result.todo, status: 'ready' };
+    return done({ card: 'shown to the user', still_needed: result.todo });
+  }
+  if (block.name === 'propose_plan') {
+    const result = await agentCheckPlan(input, chatImages, agentUserText(chat));
+    if (result.errors.length) return failed({ errors: result.errors.slice(0, 30) });
+    chat.cards[block.id] = { plan: result.plan, run: [] };
+    return done({ card: 'shown to the user; nothing runs until they press its button', steps: result.plan.steps.length });
   }
   if (block.name === 'save_memory') {
     const text = agentText(input.text).slice(0, 500);
@@ -250,6 +220,7 @@ async function agentSend() {
   agentState.liveText = '';
   const startLength = chat.messages.length, startFiles = chat.files.length, startSkills = chat.skillsSeen;
   let replied = false;
+  const picked = claudeChoice('agent');   // the same model for every round of this message
 
   try {
     const content = [];
@@ -277,8 +248,8 @@ async function agentSend() {
     for (let round = 0; round < AGENT_MAX_ROUNDS; round++) {
       agentState.liveText = '';
       agentPaintLive();
-      const reply = await agentRequest(chat, stop.signal, delta => { agentState.liveText += delta; agentPaintLive(); });
-      agentAddCost(chat, reply.usage);
+      const reply = await agentRequest(chat, picked, stop.signal, delta => { agentState.liveText += delta; agentPaintLive(); });
+      agentAddCost(chat, reply.usage, picked.model);
       if (reply.stopReason === 'refusal') throw new Error('Claude declined to answer this. Try wording it differently.');
 
       let blocks = agentEchoContent(reply.content);
@@ -414,20 +385,9 @@ function agentBubble(who, html) {
 function agentCardElement(chat, id, card) {
   if (card.note) return agentBubble('note', esc(card.note));
   if (card.skill) return agentSkillCardElement(chat, card);
-  const s = card.setup, isVideo = s.studio === 'video';
-  const pills = [
-    !isVideo && s.mode !== 'simple' ? (s.mode === 'character' ? 'Character Sheet' : 'Scene Frames') : '',
-    ...Object.entries(s.options).map(([k, v]) => `${k}: ${v}`),
-    ...(s.characters || []).map(name => 'Character: ' + name),
-    ...(s.images || []).map(n => `Reference: image #${n}`),
-    ...(s.attachments || []).map(a => `${a.slot}: image #${a.image}`),
-    s.clearRefs && !s.images.length ? 'Removes old references' : ''
-  ].filter(Boolean);
-  const texts = [
-    s.prompt,
-    s.endPrompt ? 'End frame: ' + s.endPrompt : '',
-    ...(s.shots || []).map((x, i) => `Shot ${i + 1} (${x.duration}s): ${x.prompt}`)
-  ].filter(Boolean);
+  if (card.plan) return agentPlanElement(chat, id, card);
+  const s = agentNormalSetup(card.setup), isVideo = s.studio === 'video';
+  const { pills, texts } = agentSetupDetails(s);
 
   const el = document.createElement('div');
   el.className = 'agent-card';
@@ -444,17 +404,12 @@ function agentCardElement(chat, id, card) {
 
   const applyBtn = el.querySelector('.agent-apply');
   applyBtn.onclick = async () => {
+    if (agentRunner) return toast('A plan is running.', 'warn');
     applyBtn.disabled = true;
     try {
-      const wanted = new Set([...(s.images || []), ...(s.attachments || []).map(a => a.image)]);
-      const files = [];
-      for (const f of chat.files.filter(x => wanted.has(x.n))) {
-        const stored = f.blob ? f : await agentStore('files', 'readonly', st => st.get(f.fileId));
-        if (!stored?.blob) throw new Error(`Image #${f.n} of this chat is not saved any more.`);
-        files.push({ n: f.n, name: f.name, blob: stored.blob });
-      }
-      const before = await agentApply(s, files);
+      const before = await agentApply(s, agentResolver(chat, id));
       if (!agentUndos.has(id)) agentUndos.set(id, before);   // Undo goes back to before the first Apply
+      agentNextTag = null;
       card.status = 'applied';
       await agentSaveChat(chat);
       agentRender();
@@ -467,6 +422,7 @@ function agentCardElement(chat, id, card) {
   };
   const undoBtn = el.querySelector('.agent-undo');
   if (undoBtn) undoBtn.onclick = async () => {
+    if (agentRunner) return toast('A plan is running.', 'warn');
     try {
       await agentUndo(agentUndos.get(id));
       agentUndos.delete(id);
@@ -511,11 +467,12 @@ function agentEmptyElement() {
   el.className = 'agent-empty';
   el.innerHTML = `
     <p><strong>Ask which model to use, and how.</strong></p>
-    <p class="muted">Tamil, Tanglish or English. I can fill the composer for you; you press Generate. Type / for skills.</p>
+    <p class="muted">Tamil, Tanglish or English. I can fill the composer, or lay out a plan and run it after your OK. Type / for skills.</p>
     ${getAnthropicKey() ? '' : '<button type="button" class="btn-soft btn-sm agent-key">Add your Anthropic API key</button>'}
     <div class="agent-ideas">
       <button type="button" class="btn-sm">Which model for an Instagram poster with text?</button>
       <button type="button" class="btn-sm">How do I keep the same character in many pictures?</button>
+      <button type="button" class="btn-sm">I have a story. How should I make it?</button>
       <button type="button" class="btn-sm">Make a photo talk with my audio</button>
       <button type="button" class="btn-sm">Check my last video with the crew</button>
     </div>`;
@@ -556,6 +513,7 @@ function agentOpenChat(chat) {
 async function agentDeleteChat(chat) {
   if (!confirm(`Delete the chat "${chat.title}"?`)) return;
   if (agentState.busyChat === chat) agentState.busy.abort();
+  if (agentRunner?.chat === chat) agentStopPlan();
   agentState.chats = agentState.chats.filter(c => c !== chat);
   if (agentState.chat === chat) agentState.chat = null;
   await agentStore('chats', 'readwrite', s => s.delete(chat.id));
@@ -647,6 +605,7 @@ function agentBindEvents() {
   $('agentNewBtn').onclick = () => { agentOpenChat(null); $('agentInput').focus(); };
   $('agentSkillsBtn').onclick = () => agentShowView($('agentSkills').hidden ? 'skills' : 'log');
   agentSlashBind();
+  bindClaudeSelects($('agentModel'), $('agentEffort'), 'agent');
   $('agentSendBtn').onclick = () => { agentSend(); $('agentInput').focus(); };
   $('agentStopBtn').onclick = () => agentState.busy?.abort();
   $('agentFiles').onchange = async e => {

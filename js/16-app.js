@@ -75,7 +75,7 @@ function bindVideoEvents() {
 
   document.querySelectorAll('.vid-var-btn').forEach(b => b.onclick = () => setVidVariationCount(b.dataset.vvar));
   $('vidVarCount').oninput = () => setVidVariationCount($('vidVarCount').value);
-  $('vidGo').onclick = runVideoGeneration;
+  $('vidGo').onclick = () => runVideoGeneration();
 
   const stopVidPoll = () => { vidState.pollingAbort = true; stopForegroundJobs('video'); toast('Stopping. The task stays in the list so you can check it again.', 'warn'); };
   $('vidCancelPollBtn').onclick = stopVidPoll;

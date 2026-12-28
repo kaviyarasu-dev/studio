@@ -214,3 +214,6 @@ button svg { width: 15px; height: 15px; flex-shrink: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
+/* the Claude model and effort pair (Settings and the Agent panel) */
+.claude-selects { display: flex; gap: 6px; }
+.claude-selects select { flex: 1; min-width: 0; font-size: 12px; padding: 5px 8px; }

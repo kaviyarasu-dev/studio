@@ -27,6 +27,13 @@ const AGENT_GUIDE = `
 - Set background "transparent" only with png or webp.
 - Character Sheet mode saves every result into one character and re-uses it: use it to build a character. Scene Frames mode puts saved characters into a start frame and an optional end frame: use it for a story or for frames that will feed a video model.
 
+## Stories with the same characters
+Offer these, with the counts worked out for the story (C characters, S scenes):
+- A. Reference video (cheapest): 1 picture per character (C pictures), then one clip per scene (S clips) with [kling_40_ref] (call the pictures @image_1, @image_2 in the order you attach them), [vidu_q4_ref] or [pixverse_v7_ref].
+- B. Named elements (better faces): 3 pictures per character, front, three-quarter and full body (3 x C pictures; 2 is the least an element takes), then S clips with [kling_40_ref] (up to 7 elements) or [kling_30] (up to 3), calling each character @name.
+- C. Frame first (most control over each shot): 1 picture per character, one Scene Frames picture per scene (C + S pictures), then animate each frame (S clips) with [kling_45_preview], [kling_30] or [veo31_gen].
+- Keep one aspect ratio for all the pictures and clips of a story, and pick a model with sound when the story has speech.
+
 ## Video: first pick by job
 - General text or image to video with sound: [gemini_omni_12] (3-15 s, can also edit a video, extendable), [kling_45_preview] (3-45 s, has a cheap Draft that [kling_45_draft] upgrades), [seedance_26] (4-30 s; not in Kie's model list, so settings are unverified).
 - Cheaper or faster: [seedance_26_flash], [kling_40_flash_kf], [ltx_25_fast], [grok_video], [veo31_gen] (Lite tier).
@@ -77,6 +84,13 @@ const AGENT_APP_GUIDE = `
 - Kling elements: in the Elements panel press "+ New" or pick "From character", add 2 to 4 photos, and call it @name in the prompt.
 - Gemini Omni video models: "Create / Manage" makes voices and characters.
 - Advanced: custom model ID, extra JSON and a preview of the request.
+
+## Agent
+- Model (Sonnet 5.6, Opus 5.6, Haiku 5.5) and Effort (low to max) are chosen above the Agent's message box and can change in the middle of a chat. Opus and higher effort cost more on the Anthropic account. Enhance and Check crew have their own pair in Settings.
+- A proposal card fills the composer with "Apply"; "Undo" takes it back.
+- A plan card lists numbered steps and the Kie balance. "OK, Generate" runs them one by one and stops at the first failure; nothing is tried again by itself. "Stop" ends the run, "Continue" goes on (also after a reload), "Fill" puts one step into the composer to check and generate by hand. Keep the page open while a plan runs.
+- The agent can use chat pictures, saved characters, earlier results, elements, voices and Gemini characters. A file from the device (your own audio or video), mask painting and API keys are yours to do.
+- A picture that a model would refuse for its format or size is converted automatically.
 
 ## Agent skills
 - A skill is saved instructions (with optional text files) for one kind of job. In the Agent box type / to pick skills and commands, or press the "/ Skill" button. One message can use several.

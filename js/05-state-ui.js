@@ -40,14 +40,46 @@ const state = {
 const getModel = () => MODELS.find(m => m.key === state.modelKey) || MODELS[0];
 const modelSupportsMask = (m = getModel()) => Array.isArray(m.options) && m.options.some(o => o.k === 'mask_url');
 
-const ANTHROPIC_MODEL = 'claude-sonnet-5-6';
-const ANTHROPIC_EFFORT = 'medium';
+// The Claude models the user can pick. Rates are USD per 1M tokens, for the cost estimate.
+const CLAUDE_MODELS = [
+  { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', fallback: true, rates: { input: 2, write: 2.5, read: 0.1, output: 10 } },
+  { id: 'claude-opus-5-6', name: 'Opus 5.6', fallback: true, rates: { input: 4, write: 5, read: 0.2, output: 20 } },
+  // Haiku has no server-side fallback, and costs more for a prompt over 100,000 tokens
+  { id: 'claude-haiku-5-5', name: 'Haiku 5.5', fallback: false, rates: { input: 0.1, write: 0.125, read: 0.01, output: 0.5 },
+    longRates: { over: 100000, input: 0.5, write: 0.625, read: 0.05, output: 2.5 } }
+];
+const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const claudePicked = {};   // also kept here, for browsers that block storage
 
 // reading must not throw where the browser blocks storage (a page opened from a phone's file manager)
 function readStored(name) {
   let raw = null;
   try { raw = localStorage.getItem(name); } catch { return ''; }
   try { return JSON.parse(raw) || ''; } catch { return raw || ''; }
+}
+
+// `use` is 'agent' (the chat) or 'enhance' (Enhance and Check crew); each keeps its own choice
+function claudeChoice(use) {
+  const model = claudePicked[use + '_model'] || readStored(`kie_${use}_model`);
+  const effort = claudePicked[use + '_effort'] || readStored(`kie_${use}_effort`);
+  return {
+    model: CLAUDE_MODELS.find(m => m.id === model) || CLAUDE_MODELS[0],
+    effort: CLAUDE_EFFORTS.includes(effort) ? effort : 'medium'
+  };
+}
+
+function bindClaudeSelects(modelSelect, effortSelect, use) {
+  modelSelect.replaceChildren(...CLAUDE_MODELS.map(m => new Option(m.name, m.id)));
+  effortSelect.replaceChildren(...CLAUDE_EFFORTS.map(e => new Option('Effort: ' + e, e)));
+  const picked = claudeChoice(use);
+  modelSelect.value = picked.model.id;
+  effortSelect.value = picked.effort;
+  for (const [key, select] of [['model', modelSelect], ['effort', effortSelect]]) {
+    select.onchange = () => {
+      claudePicked[`${use}_${key}`] = select.value;
+      try { localStorage.setItem(`kie_${use}_${key}`, JSON.stringify(select.value)); } catch {}
+    };
+  }
 }
 const getKey = () => readStored('key');
 const setKey = k => { try { localStorage.setItem('key', JSON.stringify(k)); } catch {} };

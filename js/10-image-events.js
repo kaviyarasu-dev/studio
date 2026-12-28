@@ -49,6 +49,131 @@ async function fetchCredits() {
   }
 }
 
+/* What the Generate button does. Returns { entry } or { error }, which a running agent plan reads.
+   `tag` marks the history entry as the result of a plan step. */
+async function runImageGeneration({ tag = '' } = {}) {
+  if (uploadsInFlight || imageRunning) return { error: 'An upload or another generation is still running.' };
+  const refuse = (message, duration) => { toast(message, 'err', duration); return { error: message }; };
+  const m = getModel();
+  const customId = $('customId').value.trim();
+  const noPrompt = !!m.noPrompt && !customId;
+  const rawPrompt = noPrompt ? '' : $('prompt').value.trim();
+  if (!getKey()) {
+    openSettingsModal('key');
+    return refuse('Save your Kie.ai API key first.');
+  }
+  if (m.promptRequired !== false && !rawPrompt && !customId) {
+    $('prompt').focus();
+    return refuse('Write a prompt first.');
+  }
+  const warns = validateLive().filter(w => !w.startsWith('Note:'));
+  if (warns.length) return refuse(warns[0]);
+
+  // everything is read now, before the first await
+  let extra;
+  try { extra = readExtra('extra'); } catch (e) { return refuse('Extra input JSON: ' + e.message); }
+  const count = Math.max(1, Math.min(8, parseInt($('varCount').value, 10) || 1));
+  setVariationCount(count);
+  const takesRefs = m.maxRefs > 0 || !!customId;
+
+  const refQueue = [];
+  let prefix = '';
+  let charId = '';
+
+  if (state.mode === 'character') {
+    const ch = state.chars.find(c => c.id === state.activeCharId);
+    if (ch) {
+      charId = ch.id;
+      if (charNotes(ch)) prefix += `Keep this character identical (${ch.name}: ${charNotes(ch)}). `;
+      for (const r of ch.refs) refQueue.push({ ref: r, onPersist: () => dbPut('characters', ch) });
+    }
+  } else if (state.mode === 'scene') {
+    const picked = state.chars.filter(c => state.selectedSceneChars.has(c.id));
+    if (picked.length) {
+      const descParts = picked.map(c => charNotes(c) ? `${c.name} (${charNotes(c)})` : c.name);
+      prefix += `Maintain exact appearance of these characters from the reference images: ${descParts.join('; ')}. `;
+      for (const ch of picked) {
+        for (const r of ch.refs) refQueue.push({ ref: r, onPersist: () => dbPut('characters', ch) });
+      }
+    }
+  }
+  for (const r of state.refs) refQueue.push({ ref: r, onPersist: null });
+  if (noPrompt) prefix = '';
+  if (!takesRefs) refQueue.length = 0;
+
+  const endPrompt = state.mode === 'scene' && !noPrompt ? $('endPrompt').value.trim() : '';
+  const takesStartFrame = takesRefs && !m.categories.includes('upscale') && !m.categories.includes('layers');
+  const endText = prefix + 'Same scene, lighting, and style as the last reference image. ' + endPrompt;
+  if (!customId && m.maxPrompt) {
+    if (prefix.length + rawPrompt.length > m.maxPrompt)
+      return refuse(`With the character notes the prompt is ${prefix.length + rawPrompt.length} characters; ${m.name} allows ${m.maxPrompt}.`, 6000);
+    if (endPrompt && takesStartFrame && endText.length > m.maxPrompt)
+      return refuse(`The end frame prompt is ${endText.length} characters with the added notes; ${m.name} allows ${m.maxPrompt}.`, 6000);
+  }
+
+  // a new sheet travels with the job, so a result collected after a reload still has a place to go
+  let newChar = null;
+  if (state.mode === 'character' && !charId) {
+    newChar = {
+      id: uid('char'),
+      name: $('charName').value.trim() || ('Character ' + (state.chars.length + 1)),
+      desc: $('charDesc').value.trim() || rawPrompt
+    };
+    charId = newChar.id;
+  }
+
+  const plan = {
+    model: m, modelName: m.name, category: state.category, mode: state.mode,
+    chosen: { ...chosenOf() }, options: collectOptions(),
+    extra, extraJson: $('extra').value.trim(),
+    customId, customRefField: $('customRefField').value.trim(),
+    subjects: imageSubjects(m).map(s => ({ ...s, images: [...s.images] })),
+    charId, newChar, endPrompt,
+    tag: tag || agentTakeTag('image', m.key)
+  };
+
+  imageRunning = true;
+  syncGoButtons();
+  try {
+    const res1 = await runGenerationGroup(prefix + rawPrompt, refQueue, plan, count);
+
+    if (endPrompt && res1.outputs.length) {
+      if (!takesStartFrame) {
+        toast(`End frame not generated: ${m.name} cannot take the start frame as a reference.`, 'warn', 6000);
+      } else {
+        const first = res1.outputs[0];
+        const startRef = { ref: { blobId: first.blobId, remoteUrl: first.url, uploadedAt: Date.now(), name: 'start-frame.png' }, onPersist: null };
+        // the start frame must fit inside the model's limit, so it takes the place of the last extra reference
+        const max = (m.singleRef ? 1 : m.maxRefs) - plan.subjects.length;   // elements take places too
+        if (!customId && max < 1) {
+          toast(`End frame not generated: with ${plan.subjects.length} elements, ${m.name} has no place left for the start frame.`, 'warn', 6000);
+        } else {
+          const endQueue = !customId && refQueue.length + 1 > max ? [...refQueue.slice(0, max - 1), startRef] : [...refQueue, startRef];
+          await runGenerationGroup(endText, endQueue,
+            { ...plan, modelName: m.name + ' (End Frame)', charId: '', newChar: null, endPrompt: '', startHistId: res1.histEntry.id, tag: '' }, 1);
+        }
+      }
+    }
+
+    const anyUncached = res1.outputs.some(o => !o.cached);
+    const errNote = res1.errors.length ? ` (${res1.errors.length} failed: ${res1.errors[0]})` : '';
+    toast(
+      anyUncached
+        ? `Done! Saved ${res1.outputs.length} output(s)${errNote} (URL fallback used).`
+        : `Done! Saved ${res1.outputs.length} image(s) on this device${errNote}.`,
+      res1.errors.length ? 'warn' : 'ok',
+      4200
+    );
+    return { entry: res1.histEntry };
+  } catch (err) {
+    toast(err.message, 'err', 6500);
+    return { error: err.message };
+  } finally {
+    imageRunning = false;
+    syncGoButtons();
+  }
+}
+
 function bindEvents() {
   // Theme toggle
   const savedTheme = (() => { try { return localStorage.getItem('kie_theme'); } catch { return null; } })();
@@ -81,6 +206,7 @@ function bindEvents() {
     updateKeyIndicators();
     toast('Kie.ai API key saved locally.', 'ok');
   };
+  bindClaudeSelects($('enhanceModel'), $('enhanceEffort'), 'enhance');
   $('saveAnthropicKey').onclick = () => {
     setAnthropicKey($('anthropicKey').value.trim());
     updateKeyIndicators();
@@ -321,126 +447,7 @@ function bindEvents() {
   $('clearHistBtn').onclick = () => removeHistoryEntries('image', [...state.hist], 'Clear all history entries?');
 
   // Generate Action
-  $('go').onclick = async () => {
-    if (uploadsInFlight || imageRunning) return;
-    const m = getModel();
-    const customId = $('customId').value.trim();
-    const noPrompt = !!m.noPrompt && !customId;
-    const rawPrompt = noPrompt ? '' : $('prompt').value.trim();
-    if (!getKey()) {
-      toast('Save your Kie.ai API key first.', 'err');
-      openSettingsModal('key');
-      return;
-    }
-    if (m.promptRequired !== false && !rawPrompt && !customId) {
-      toast('Write a prompt first.', 'err');
-      $('prompt').focus();
-      return;
-    }
-    const warns = validateLive().filter(w => !w.startsWith('Note:'));
-    if (warns.length) return toast(warns[0], 'err');
-
-    // everything is read now, before the first await
-    let extra;
-    try { extra = readExtra('extra'); } catch (e) { return toast('Extra input JSON: ' + e.message, 'err'); }
-    const count = Math.max(1, Math.min(8, parseInt($('varCount').value, 10) || 1));
-    setVariationCount(count);
-    const takesRefs = m.maxRefs > 0 || !!customId;
-
-    const refQueue = [];
-    let prefix = '';
-    let charId = '';
-
-    if (state.mode === 'character') {
-      const ch = state.chars.find(c => c.id === state.activeCharId);
-      if (ch) {
-        charId = ch.id;
-        if (charNotes(ch)) prefix += `Keep this character identical (${ch.name}: ${charNotes(ch)}). `;
-        for (const r of ch.refs) refQueue.push({ ref: r, onPersist: () => dbPut('characters', ch) });
-      }
-    } else if (state.mode === 'scene') {
-      const picked = state.chars.filter(c => state.selectedSceneChars.has(c.id));
-      if (picked.length) {
-        const descParts = picked.map(c => charNotes(c) ? `${c.name} (${charNotes(c)})` : c.name);
-        prefix += `Maintain exact appearance of these characters from the reference images: ${descParts.join('; ')}. `;
-        for (const ch of picked) {
-          for (const r of ch.refs) refQueue.push({ ref: r, onPersist: () => dbPut('characters', ch) });
-        }
-      }
-    }
-    for (const r of state.refs) refQueue.push({ ref: r, onPersist: null });
-    if (noPrompt) prefix = '';
-    if (!takesRefs) refQueue.length = 0;
-
-    const endPrompt = state.mode === 'scene' && !noPrompt ? $('endPrompt').value.trim() : '';
-    const takesStartFrame = takesRefs && !m.categories.includes('upscale') && !m.categories.includes('layers');
-    const endText = prefix + 'Same scene, lighting, and style as the last reference image. ' + endPrompt;
-    if (!customId && m.maxPrompt) {
-      if (prefix.length + rawPrompt.length > m.maxPrompt)
-        return toast(`With the character notes the prompt is ${prefix.length + rawPrompt.length} characters; ${m.name} allows ${m.maxPrompt}.`, 'err', 6000);
-      if (endPrompt && takesStartFrame && endText.length > m.maxPrompt)
-        return toast(`The end frame prompt is ${endText.length} characters with the added notes; ${m.name} allows ${m.maxPrompt}.`, 'err', 6000);
-    }
-
-    // a new sheet travels with the job, so a result collected after a reload still has a place to go
-    let newChar = null;
-    if (state.mode === 'character' && !charId) {
-      newChar = {
-        id: uid('char'),
-        name: $('charName').value.trim() || ('Character ' + (state.chars.length + 1)),
-        desc: $('charDesc').value.trim() || rawPrompt
-      };
-      charId = newChar.id;
-    }
-
-    const plan = {
-      model: m, modelName: m.name, category: state.category, mode: state.mode,
-      chosen: { ...chosenOf() }, options: collectOptions(),
-      extra, extraJson: $('extra').value.trim(),
-      customId, customRefField: $('customRefField').value.trim(),
-      subjects: imageSubjects(m).map(s => ({ ...s, images: [...s.images] })),
-      charId, newChar, endPrompt
-    };
-
-    imageRunning = true;
-    syncGoButtons();
-    try {
-      const res1 = await runGenerationGroup(prefix + rawPrompt, refQueue, plan, count);
-
-      if (endPrompt && res1.outputs.length) {
-        if (!takesStartFrame) {
-          toast(`End frame not generated: ${m.name} cannot take the start frame as a reference.`, 'warn', 6000);
-        } else {
-          const first = res1.outputs[0];
-          const startRef = { ref: { blobId: first.blobId, remoteUrl: first.url, uploadedAt: Date.now(), name: 'start-frame.png' }, onPersist: null };
-          // the start frame must fit inside the model's limit, so it takes the place of the last extra reference
-          const max = (m.singleRef ? 1 : m.maxRefs) - plan.subjects.length;   // elements take places too
-          if (!customId && max < 1) {
-            toast(`End frame not generated: with ${plan.subjects.length} elements, ${m.name} has no place left for the start frame.`, 'warn', 6000);
-          } else {
-            const endQueue = !customId && refQueue.length + 1 > max ? [...refQueue.slice(0, max - 1), startRef] : [...refQueue, startRef];
-            await runGenerationGroup(endText, endQueue,
-              { ...plan, modelName: m.name + ' (End Frame)', charId: '', newChar: null, endPrompt: '', startHistId: res1.histEntry.id }, 1);
-          }
-        }
-      }
-
-      const anyUncached = res1.outputs.some(o => !o.cached);
-      const errNote = res1.errors.length ? ` (${res1.errors.length} failed: ${res1.errors[0]})` : '';
-      toast(
-        anyUncached
-          ? `Done! Saved ${res1.outputs.length} output(s)${errNote} (URL fallback used).`
-          : `Done! Saved ${res1.outputs.length} image(s) on this device${errNote}.`,
-        res1.errors.length ? 'warn' : 'ok',
-        4200
-      );
-    } catch (err) {
-      toast(err.message, 'err', 6500);
-    } finally {
-      imageRunning = false;
-      syncGoButtons();
-    }
-  };
+  $('go').onclick = () => runImageGeneration();
 
   // Global Keyboard Shortcuts (Unified Image + Video Studio)
   document.addEventListener('keydown', e => {

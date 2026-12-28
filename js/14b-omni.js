@@ -135,6 +135,20 @@ async function withBusyButton(button, run) {
   }
 }
 
+// makes a voice on Kie and remembers it (used by the dialog and by an agent plan)
+async function omniAddVoice({ name, preset, description, dialogue }) {
+  const made = await api('https://api.kie.ai/api/v1/omni/audio/create', {
+    audio_id: preset,
+    name,
+    ...(description ? { voice_description: description } : {}),
+    ...(dialogue ? { example_dialogue: dialogue } : {})
+  });
+  if (!made?.audioId) throw new Error('Kie.ai did not return a voice ID.');
+  saveOmniList('voices', [{ id: made.audioId, name, preset, createdAt: Date.now() }, ...omniList('voices')]);
+  renderOmniManage();
+  renderOmniBlock();
+}
+
 async function createOmniVoice() {
   const preset = $('omniPreset').value;
   const name = $('omniVoiceName').value.trim();
@@ -142,19 +156,33 @@ async function createOmniVoice() {
   const dialogue = $('omniVoiceLine').value.trim();
   if (!name) return toast('Give the voice a name.', 'err');
   await withBusyButton($('omniVoiceCreate'), async () => {
-    const made = await api('https://api.kie.ai/api/v1/omni/audio/create', {
-      audio_id: preset,
-      name,
-      ...(description ? { voice_description: description } : {}),
-      ...(dialogue ? { example_dialogue: dialogue } : {})
-    });
-    if (!made?.audioId) throw new Error('Kie.ai did not return a voice ID.');
-    saveOmniList('voices', [{ id: made.audioId, name, preset, createdAt: Date.now() }, ...omniList('voices')]);
+    await omniAddVoice({ name, preset, description, dialogue });
     $('omniVoiceName').value = $('omniVoiceDesc').value = $('omniVoiceLine').value = '';
-    renderOmniManage();
-    renderOmniBlock();
     toast(`Voice "${name}" created.`, 'ok');
   });
+}
+
+// makes a character on Kie from a portrait and an optional full-body photo, and remembers it
+async function omniAddCharacter({ name, description, portrait, body, audioIds }) {
+  for (const file of [portrait, body].filter(Boolean)) {
+    const problem = fileProblem(file, JPG_PNG_WEBP, 20);
+    if (problem) throw new Error(`${file.name}: ${problem}.`);
+  }
+  const images = [await uploadBlobToKie(portrait, portrait.name, 'studio')];
+  if (body) images.push(await uploadBlobToKie(body, body.name, 'studio'));
+  const made = await api('https://api.kie.ai/api/v1/omni/character/create', {
+    character_name: name,
+    descriptions: description,
+    image_urls: images,
+    ...(audioIds.length ? { audio_ids: audioIds } : {})
+  });
+  if (!made?.characterId) throw new Error('Kie.ai did not return a character ID.');
+  const blobId = await saveBlob(portrait, 'image', { label: name });
+  // a character made with a body photo takes two image places in a video
+  saveOmniList('characters', [{ id: made.characterId, name, desc: description, blobId, url: made.imageUrl || images[0], slots: images.length, createdAt: Date.now() }, ...omniList('characters')]);
+  renderOmniManage();
+  renderOmniBlock();
+  await updateStorageStats();
 }
 
 async function createOmniCharacter() {
@@ -164,29 +192,12 @@ async function createOmniCharacter() {
   if (!name) return toast('Give the character a name.', 'err');
   if (!description) return toast('Describe the character (looks, clothes, manner).', 'err');
   if (!portrait) return toast('Choose a portrait photo.', 'err');
-  for (const file of [portrait, body].filter(Boolean)) {
-    const problem = fileProblem(file, JPG_PNG_WEBP, 20);
-    if (problem) return toast(`${file.name}: ${problem}.`, 'err', 6000);
-  }
   const audioIds = [...$('omniCharVoices').querySelectorAll('input:checked')].map(x => x.value);
   await withBusyButton($('omniCharCreate'), async () => {
-    const images = [await uploadBlobToKie(portrait, portrait.name, 'studio')];
-    if (body) images.push(await uploadBlobToKie(body, body.name, 'studio'));
-    const made = await api('https://api.kie.ai/api/v1/omni/character/create', {
-      character_name: name,
-      descriptions: description,
-      image_urls: images,
-      ...(audioIds.length ? { audio_ids: audioIds } : {})
-    });
-    if (!made?.characterId) throw new Error('Kie.ai did not return a character ID.');
-    const blobId = await saveBlob(portrait, 'image', { label: name });
-    // a character made with a body photo takes two image places in a video
-    saveOmniList('characters', [{ id: made.characterId, name, desc: description, blobId, url: made.imageUrl || images[0], slots: images.length, createdAt: Date.now() }, ...omniList('characters')]);
+    await omniAddCharacter({ name, description, portrait, body, audioIds });
     $('omniCharName').value = $('omniCharDesc').value = $('omniPortrait').value = $('omniBody').value = '';
     $('omniCharVoices').replaceChildren();   // the next character starts with no voice ticked
     renderOmniManage();
-    renderOmniBlock();
-    await updateStorageStats();
     toast(`Character "${name}" created.`, 'ok');
   });
 }

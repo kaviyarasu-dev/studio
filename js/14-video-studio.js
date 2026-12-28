@@ -900,6 +900,7 @@ async function saveVideoResult(job, results) {
   const entry = { id: job.id.replace(/^job/, 'vhist'), createdAt: job.createdAt, ...job.entry, taskId: taskIds[0] || '', taskIds, outputs };
   await dbPut('video_history', entry);
   vidState.hist = [entry, ...vidState.hist.filter(h => h.id !== entry.id)].sort((a, b) => b.createdAt - a.createdAt);
+  if (entry.agentStep) agentOnResult(entry);
   await renderVidHistory();
   refreshVidTaskIdPicker();
   await updateStorageStats();
@@ -939,13 +940,15 @@ async function manualCacheOutput(h, outIdx) {
   return true;
 }
 
-async function runVideoGeneration() {
-  if (uploadsInFlight || videoRunning) return;
+/* What the Video Studio's Generate button does. Returns { entry } or { error }, which a running
+   agent plan reads. `tag` marks the history entry as the result of a plan step. */
+async function runVideoGeneration({ tag = '' } = {}) {
+  if (uploadsInFlight || videoRunning) return { error: 'An upload or another generation is still running.' };
+  const refuse = (message, type = 'err') => { toast(message, type); return { error: message }; };
   const m = getVidModel();
   if (!getKey()) {
-    toast('Save your Kie.ai API key first.', 'err');
     openSettingsModal('key');
-    return;
+    return refuse('Save your Kie.ai API key first.');
   }
 
   const composer = vidComposer();
@@ -955,13 +958,12 @@ async function runVideoGeneration() {
     composer.prompt = compileStoryboardText();
   }
   if (pick(m.promptRequired, { o: st.shown, n: st.n }) && !composer.prompt && !composer.customId) {
-    toast('Write a prompt first.', 'err');
     $('vidPrompt').focus();
-    return;
+    return refuse('Write a prompt first.');
   }
   const warns = videoWarnings(m, composer).filter(w => !w.startsWith('Note:'));
-  if (warns.length) return toast(warns[0], 'err');
-  if (vidState.detecting && m.slots?.some(s => s.detect)) return toast('Speaker detection is still running.', 'warn');
+  if (warns.length) return refuse(warns[0]);
+  if (vidState.detecting && m.slots?.some(s => s.detect)) return refuse('Speaker detection is still running.', 'warn');
 
   // read everything before the first await, so switching model meanwhile changes nothing
   let extra, callbackUrl;
@@ -969,8 +971,9 @@ async function runVideoGeneration() {
     extra = readExtra('vidExtra');
     callbackUrl = $('vidCallbackUrl').value.trim();
   } catch (e) {
-    return toast('Extra JSON: ' + e.message, 'err');
+    return refuse('Extra JSON: ' + e.message);
   }
+  const stepTag = tag || agentTakeTag('video', m.key);
   const useSubjects = subjectsOn(m, st.shown);
   const snapshot = {
     ...composer, chosen: { ...composer.chosen }, extra, callbackUrl,
@@ -999,6 +1002,8 @@ async function runVideoGeneration() {
 
   try {
     if (!snapshot.customId) {
+      for (const f of files) if (f.slot.media === 'image') f.items = await fitImages(f.items, f.slot.types, f.slot.maxMB);
+      for (const s of snapshot.subjects) s.images = await fitImages(s.images, m.subjects.imageTypes, m.subjects.imageMB);
       for (const { slot, items } of files) await checkFiles(items, slot.types, slot.maxMB, slot.label, m.name);
       if (snapshot.subjects.length) await checkSubjectFiles(m.subjects, snapshot.subjects, m.name);
     }
@@ -1027,7 +1032,8 @@ async function runVideoGeneration() {
         apiType: 'jobs', outputType: m.outputType || 'video',
         variations: count > 1 ? count : 1, prompt: snapshot.prompt,
         options: st.shown, extraJson, sourceTaskId: snapshot.taskId,
-        ...(m.omni && { omni: { voices: [...snapshot.omni.voices], characters: snapshot.omni.characters.map(x => x.id) } })
+        ...(m.omni && { omni: { voices: [...snapshot.omni.voices], characters: snapshot.omni.characters.map(x => x.id) } }),
+        ...(stepTag && { agentStep: stepTag })
       }
     };
     const res = await runJob(job, {
@@ -1051,9 +1057,11 @@ async function runVideoGeneration() {
       res.errors.length ? 'warn' : 'ok',
       4500
     );
+    return { entry: res.entry };
   } catch (err) {
     const hint = /processing/i.test(err.message) ? ' Try again in a few minutes.' : '';
     toast(err.message + hint, 'err', 7000);
+    return { error: err.message + hint };
   } finally {
     clearInterval(timerId);
     videoRunning = false;

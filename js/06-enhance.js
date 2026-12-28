@@ -208,7 +208,58 @@ function enhanceCharacterContext() {
 }
 
 /* ---------- the request ---------- */
+// reads a streamed reply into { content, stopReason, usage, badInputs }
+async function claudeReadStream(res, onText = () => {}) {
+  const reply = { content: [], stopReason: '', usage: {}, badInputs: new Set() };
+  const partial = {};
+  let finished = false;
+  const addUsage = usage => {
+    for (const [k, v] of Object.entries(usage || {})) if (typeof v === 'number') reply.usage[k] = v;
+  };
+  const handle = ev => {
+    if (ev.type === 'error') throw new Error(ev.error?.message || 'Anthropic stream error');
+    if (ev.type === 'message_start') addUsage(ev.message?.usage);
+    else if (ev.type === 'content_block_start') reply.content[ev.index] = { ...ev.content_block };
+    else if (ev.type === 'content_block_delta') {
+      const block = reply.content[ev.index], d = ev.delta;
+      if (d.type === 'text_delta') { block.text += d.text; onText(d.text); }
+      else if (d.type === 'input_json_delta') partial[ev.index] = (partial[ev.index] || '') + d.partial_json;
+      else if (d.type === 'thinking_delta') block.thinking = (block.thinking || '') + d.thinking;
+      else if (d.type === 'signature_delta') block.signature = d.signature;
+    } else if (ev.type === 'content_block_stop') {
+      const block = reply.content[ev.index];
+      if (block.type !== 'tool_use' || !partial[ev.index]) return;
+      try { block.input = JSON.parse(partial[ev.index]); }
+      catch { block.input = {}; reply.badInputs.add(block.id); }
+    } else if (ev.type === 'message_delta') {
+      reply.stopReason = ev.delta?.stop_reason || reply.stopReason;
+      addUsage(ev.usage);
+    } else if (ev.type === 'message_stop') finished = true;
+  };
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += done ? '\n\n' : decoder.decode(value, { stream: true });
+    const events = buffer.split(/\r?\n\r?\n/);
+    buffer = events.pop();
+    for (const event of events) {
+      const data = event.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('');
+      if (data.trim()) handle(JSON.parse(data));
+    }
+    if (done) break;
+  }
+  if (!finished) throw new Error('The connection dropped before the reply was complete.');
+  reply.content = reply.content.filter(Boolean);
+  return reply;
+}
+
 async function enhanceAsk(system, content, schema, onUsage) {
+  const { model, effort } = claudeChoice('enhance');
+  // the higher efforts think for long, so the reply is streamed and given more room
+  const stream = !['low', 'medium'].includes(effort);
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -219,20 +270,25 @@ async function enhanceAsk(system, content, schema, onUsage) {
       'content-type': 'application/json'
     },
     body: JSON.stringify({
-      model: ANTHROPIC_MODEL,
-      max_tokens: 16000,
+      model: model.id,
+      max_tokens: stream ? 64000 : 16000,
+      ...(stream && { stream: true }),
       thinking: { type: 'adaptive' },
-      output_config: { effort: ANTHROPIC_EFFORT, format: { type: 'json_schema', schema } },
+      output_config: { effort, format: { type: 'json_schema', schema } },
       // if this model declines a harmless request, the API retries it on another one
-      fallbacks: 'default',
+      ...(model.fallback && { fallbacks: 'default' }),
       system,
       messages: [{ role: 'user', content }]
     })
   });
 
-  const j = await res.json().catch(() => ({}));
+  let j;
+  if (stream && res.ok) {
+    const reply = await claudeReadStream(res);
+    j = { content: reply.content, stop_reason: reply.stopReason, usage: reply.usage };
+  } else j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error?.message || j.message || `Anthropic API error (${res.status})`);
-  onUsage?.(j.usage || {});
+  onUsage?.(j.usage || {}, model);
   if (j.stop_reason === 'refusal') throw new Error('Claude declined to rewrite this text.');
   if (j.stop_reason === 'max_tokens') throw new Error('The reply was cut off. Try a shorter prompt.');
   if (j.stop_reason === 'schema_enforcement_failed') throw new Error('Claude returned a broken reply. Press Enhance again.');
@@ -461,7 +517,7 @@ function attachEnhanceControls(inputEl, aiBtn, undoBtn, fieldType) {
       inputEl.dispatchEvent(new Event('input', { bubbles: true }));
       const box = showEnhanceNotes(enhanceAnchor(inputEl), studio, studio === 'video' ? vidState.modelKey : state.modelKey, result.notes, result.looks);
       if (box && fieldType === 'appearance') box.dataset.owner = startedFor;
-      toast(`Prompt enhanced with ${ANTHROPIC_MODEL}. ${result.notes.length ? 'Read the notes under the box. ' : ''}Click Undo to revert.`, 'ok');
+      toast(`Prompt enhanced with ${claudeChoice('enhance').model.name}. ${result.notes.length ? 'Read the notes under the box. ' : ''}Click Undo to revert.`, 'ok');
     } catch (err) {
       toast('Enhance error: ' + err.message, 'err', 5500);
     } finally {
@@ -536,7 +592,7 @@ async function enhanceShots() {
     $('vidUndoShotsBtn').hidden = false;
     validateVidLive();
     showEnhanceNotes($('vidShotSummary'), 'video', m.key, notes, looks ? enhanceReadLooks(out.looks, ctx.chars) : []);
-    toast(`${filled.length} shot(s) enhanced with ${ANTHROPIC_MODEL}. Click Undo to revert.`, 'ok');
+    toast(`${filled.length} shot(s) enhanced with ${claudeChoice('enhance').model.name}. Click Undo to revert.`, 'ok');
   } catch (err) {
     toast('Enhance error: ' + err.message, 'err', 5500);
   } finally {

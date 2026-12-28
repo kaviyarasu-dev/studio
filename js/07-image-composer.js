@@ -437,6 +437,48 @@ function buildTaskPayload(promptText, remoteUrls) {
   });
 }
 
+// A picture the model would refuse (wrong format or too large) is sent as a converted copy, so
+// it does not stop a generation. The original stays where it is.
+const fittedImages = new Map();   // file + limits -> the copy
+
+async function fitImage(item, types, maxMB) {
+  const key = `${item.blobId}|${types}|${maxMB}`;
+  if (fittedImages.has(key)) return fittedImages.get(key);
+  const blob = item.blobId ? await getBlobRecord(item.blobId) : null;
+  if (!blob || !blob.type.startsWith('image/') || !fileProblem(blob, types, maxMB)) return item;
+  let bitmap;
+  try { bitmap = await createImageBitmap(blob); } catch { return item; }   // the file check explains it
+  const takes = types || ['image/png', 'image/jpeg', 'image/webp'];
+  const limit = maxMB ? maxMB * 1048576 : Infinity;
+  let type = takes.includes(blob.type) ? blob.type : (takes.includes('image/png') ? 'image/png' : 'image/jpeg');
+  let scale = 1, out = null;
+  for (let attempt = 0; attempt < 8 && !(out && out.size <= limit); attempt++) {
+    if (out) {
+      if (type !== 'image/jpeg' && takes.includes('image/jpeg')) type = 'image/jpeg';
+      else scale *= 0.8;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const g = canvas.getContext('2d');
+    if (type === 'image/jpeg') { g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height); }
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    out = await new Promise(resolve => canvas.toBlob(resolve, type, 0.92));
+  }
+  bitmap.close();
+  const blobId = await saveBlob(out, 'image', { label: item.name });
+  const name = (item.name || 'picture').replace(/\.\w+$/, '') + (out.type === 'image/jpeg' ? '.jpg' : out.type === 'image/webp' ? '.webp' : '.png');
+  const copy = { blobId, remoteUrl: '', uploadedAt: 0, name, media: 'image', size: out.size };
+  fittedImages.set(key, copy);
+  return copy;
+}
+
+async function fitImages(items, types, maxMB) {
+  const out = [];
+  for (const item of items) out.push(await fitImage(item, types, maxMB));
+  return out;
+}
+
 async function checkFiles(items, types, maxMB, label, modelName) {
   for (let i = 0; i < items.length; i++) {
     const blob = items[i].blobId ? await getBlobRecord(items[i].blobId) : null;
@@ -460,6 +502,7 @@ async function saveImageResult(job, results) {
   }
   await dbPut('history', entry);
   state.hist = [entry, ...state.hist.filter(h => h.id !== entry.id)].sort((a, b) => b.createdAt - a.createdAt);
+  if (entry.agentStep) agentOnResult(entry);
 
   if (job.charId && outputs[0]) {
     let ch = state.chars.find(c => c.id === job.charId);
@@ -549,17 +592,26 @@ async function runGenerationGroup(promptText, refObjs, plan, count = 1) {
   }, 1000);
 
   try {
-    if (!plan.customId) await checkFiles(refObjs.map(x => x.ref), m.refTypes, m.refMaxMB, 'Reference', m.name);
+    const queue = [];
+    for (const x of refObjs) {
+      const ref = plan.customId ? x.ref : await fitImage(x.ref, m.refTypes, m.refMaxMB);
+      queue.push(ref === x.ref ? x : { ref, onPersist: null });
+    }
+    if (!plan.customId) await checkFiles(queue.map(x => x.ref), m.refTypes, m.refMaxMB, 'Reference', m.name);
     const remoteUrls = [];
-    for (let i = 0; i < refObjs.length; i++) {
-      $('jobStatusText').textContent = `Preparing reference ${i + 1} / ${refObjs.length}…`;
-      remoteUrls.push(await ensureFreshRemoteUrl(refObjs[i].ref, refObjs[i].onPersist));
+    for (let i = 0; i < queue.length; i++) {
+      $('jobStatusText').textContent = `Preparing reference ${i + 1} / ${queue.length}…`;
+      remoteUrls.push(await ensureFreshRemoteUrl(queue[i].ref, queue[i].onPersist));
     }
-    if (plan.subjects?.length) {
+    let elements = plan.subjects || [];
+    if (elements.length) {
       $('jobStatusText').textContent = 'Preparing elements…';
-      if (!plan.customId) await checkSubjectFiles(m.subjects, plan.subjects, m.name);
+      if (!plan.customId) {
+        elements = await Promise.all(elements.map(async s => ({ ...s, images: await fitImages(s.images, m.subjects.imageTypes, m.subjects.imageMB) })));
+        await checkSubjectFiles(m.subjects, elements, m.name);
+      }
     }
-    const subjects = await subjectUrls(plan.subjects || []);
+    const subjects = await subjectUrls(elements);
     if (state.pollingAbort) throw new Error('Stopped before the task was created.');
 
     const payload = buildImageRequest(m, { ...plan, prompt: promptText, urls: remoteUrls, subjects });
@@ -574,7 +626,8 @@ async function runGenerationGroup(promptText, refObjs, plan, count = 1) {
         modelKey: m.key, modelId: payload.model, modelName: plan.modelName,
         category: plan.category, mode: plan.mode, variations: count > 1 ? count : 1,
         prompt: promptText, endPrompt: plan.endPrompt || '',
-        options: plan.options, extraJson: plan.extraJson
+        options: plan.options, extraJson: plan.extraJson,
+        ...(plan.tag && { agentStep: plan.tag })
       }
     };
 

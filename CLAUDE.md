@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Kie Character Studio: a browser-only page for generating images, video and audio through the Kie.ai API, with a Claude prompt enhancer and an Agent chat panel that sets the composer up. Plain HTML, CSS and JS with no build step, no `package.json` and no git here. The users' API keys are typed into the page and kept in `localStorage`. It must work in Chrome on a Windows computer and on an Android phone.
+Kie Character Studio: a browser-only page for generating images, video and audio through the Kie.ai API, with a Claude prompt enhancer and an Agent chat panel that fills the composer, or runs a plan of generations after the user's OK. Plain HTML, CSS and JS with no build step, no `package.json` and no git here. The users' API keys are typed into the page and kept in `localStorage`. It must work in Chrome on a Windows computer and on an Android phone.
 
 This folder is the source of the live site: https://kaviyarasu-dev.github.io/studio/
 
@@ -84,29 +84,35 @@ A task is never created again after an unclear failure, because that could charg
 
 Kie's uploaded files expire after about a day, so pass attachments through `ensureFreshRemoteUrl`, which uploads the local copy again.
 
+`runImageGeneration` and `runVideoGeneration` serve both the Generate buttons and the Agent's plans; they return `{ entry }` or `{ error }`. A plan's `tag` is stored as `agentStep` on the pending job and the history entry. A picture whose format or size a model refuses is converted to a copy on the way (`fitImage`, `07-image-composer.js`).
+
 ### Content Security Policy
 
 `index.html` allows only script files from the site itself (`script-src 'self'`). Inline `<script>` tags, `onclick="…"` attributes and `eval` are blocked, so bind events in JS. A script from another host would need the policy changed.
 
 ### The Agent panel
 
-A chat that calls the Claude API straight from the browser (`ANTHROPIC_MODEL` in `05-state-ui.js`). Files:
+A chat that calls the Claude API straight from the browser. The user picks the model and effort, once for the chat and once (in Settings) for Enhance and Check crew: `CLAUDE_MODELS`, `CLAUDE_EFFORTS` and `claudeChoice` in `05-state-ui.js`. Files:
 
 - `17-agent-guide.js`: `AGENT_GUIDE` (which model for which job) and `AGENT_APP_GUIDE` (how the app works).
 - `17b-agent-skill-library.js`: the ready-made skills.
-- `18-agent-tools.js`: the tools, the system prompt, and Apply/Undo on the composer.
+- `18-agent-tools.js`: the tools, the system prompt, and what the agent can read (composer, warnings, history).
 - `18b-agent-skills.js`, `18c-agent-skills-ui.js`: the skill library, SKILL.md/.zip files and the "/" menu.
+- `18d-agent-setup.js`: checks a proposed setup or plan, and applies and undoes it on the composer.
+- `18e-agent-run.js`: the plan card and the running of its steps.
 - `19-agent-chat.js`: chats, memory, the request and the panel. Styles are in `css/agent.css`.
 
 Rules that are easy to break:
 
 - **A new or changed app feature needs a line in `AGENT_APP_GUIDE`**, or the agent does not know about it.
-- The agent never generates. It proposes a setup, and the user presses Apply and then Generate.
+- The agent never starts a generation by itself. It proposes a setup (the user presses Apply, then Generate) or a plan, whose steps run only after the user presses its button. It cannot delete or clear anything, or touch API keys, backup or folder settings.
+- A setup is checked in code before its card is shown (required fields, composer warnings, file type and size), and problems go back to the agent to fix, so the user does not meet them at Generate. A new composer field goes into the tool schema (`18`) and into the check, Apply and Undo (`18d`).
+- A plan step must never pay twice: one whose result is in history is done, one whose task is pending is collected, and a failed one runs again only when the user presses the button.
 - Skills are text only; nothing in them is run. A skill the agent writes is saved only when the user presses Save.
 - Keep the order and text of `AGENT_TOOLS` the same between requests (prompt cache and thinking blocks).
 - The system prompt is written once when a chat starts, so guide and memory changes reach new chats only.
 - Prompt writing rules are shared with Enhance (`promptRulesForAgent` in `06-enhance-rules.js`).
-- `check_video` is the agent's only look at history, one video at a time. The user turned down wider access to history, results and composer warnings; do not add it unless asked.
+- The user allowed the agent to read composer warnings and both histories. It does not look at generated results to judge them (the user said no); `check_video`, one video at a time, is the only exception.
 
 ### Storage
 

@@ -26,7 +26,7 @@ Use what the user already said. Ask one short question only if the idea itself i
 Pick a model that has a storyboard (look for multi_shot in get_model_details), usually Kling. Keep the shot count and the total duration inside that model's limits. If a start picture is attached, place it in the first-frame input.
 
 ## 4. Propose
-Call propose_video_setup with the 9:16 option, "shots" filled in and the durations adding up to the total. Then show the user the plan as a short numbered list: what we see, seconds, and any spoken line.`,
+Call propose_video_setup (or propose_plan when they asked you to make the video) with the 9:16 option, "shots" filled in and the durations adding up to the total. Then show the user the plan as a short numbered list: what we see, seconds, and any spoken line.`,
     files: []
   },
   {
@@ -46,12 +46,12 @@ Call get_studio_state to see the saved characters. Then:
 One short paragraph with the fixed things: age range, face shape, hair, skin tone, build, one or two marks, and the default clothes. Reuse these exact words in every prompt. Change only the pose, place, light and camera.
 
 ## 3. Build the references
-Use Character Sheet mode so the results are saved into one character: front face, three-quarter, side, and full body, on a plain background with even light. A few clear, different pictures work better than many similar ones.
+Use Character Sheet mode so the results are saved into one character: front face, three-quarter, side, and full body, on a plain background with even light. A few clear, different pictures work better than many similar ones. When they ask you to make them, send a propose_plan with one step per angle.
 
 ## 4. Use the character
 - Pictures: Scene Frames mode with the saved character, or a model that takes several references.
 - Video: make the start frame with the character first, then animate it. Or use a video model that takes character references.
-- Elements (@name) have to be added by the user in the composer; say which photos to put in.
+- Elements (@name): add them yourself in the proposal or plan, each with 2 to 4 of the character's pictures and a description. Make one Character Sheet step per angle first, because one generation adds one picture.
 
 ## 5. Check drift
 If the face changes, use fewer and clearer references, keep the identity words unchanged, and edit from the best earlier result instead of starting again.`,
