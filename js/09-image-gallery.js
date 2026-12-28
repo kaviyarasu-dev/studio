@@ -226,6 +226,7 @@ async function exportBackup() {
     if (data) blobMap[b.id] = await blobToDataURL(data);
     else skipped++;
   }
+  await agentSkillState.ready;
   const payload = {
     version: 4,
     exportedAt: new Date().toISOString(),
@@ -233,6 +234,7 @@ async function exportBackup() {
     history: state.hist,
     video_history: vidState.hist,
     omni: { voices: omniList('voices'), characters: omniList('characters') },
+    skills: agentSkillState.own,
     blobs: blobMap
   };
   const file = new Blob([JSON.stringify(payload)], { type: 'application/json' });
@@ -263,6 +265,9 @@ async function importBackup(file) {
   for (const h of (data.history || [])) await dbPut('history', h);
   for (const vh of (data.video_history || [])) await dbPut('video_history', vh);
   await reloadDataFromDB();
-  toast(`Imported ${data.characters.length} chars, ${(data.history || []).length} image & ${(data.video_history || []).length} video items.`, 'ok');
+  await agentSkillState.ready;
+  const skills = await agentImportSkills(data.skills, 'the backup');
+  if (!$('agentSkills').hidden) agentRenderSkills();
+  toast(`Imported ${data.characters.length} chars, ${(data.history || []).length} image & ${(data.video_history || []).length} video items.${skills.added.length ? ` Skills: ${skills.added.join(', ')}.` : ''}`, 'ok');
 }
 

@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kie Studio v9 — Image & Video Studio</title>
-<link rel="stylesheet" href="css/base.css?v=3">
-<link rel="stylesheet" href="css/layout.css?v=3">
-<link rel="stylesheet" href="css/gallery.css?v=3">
-<link rel="stylesheet" href="css/modals.css?v=3">
-<link rel="stylesheet" href="css/video.css?v=3">
+<link rel="stylesheet" href="css/base.css?v=9">
+<link rel="stylesheet" href="css/layout.css?v=9">
+<link rel="stylesheet" href="css/gallery.css?v=9">
+<link rel="stylesheet" href="css/modals.css?v=9">
+<link rel="stylesheet" href="css/video.css?v=9">
+<link rel="stylesheet" href="css/agent.css?v=9">
 </head>
 <body>
 <div class="app-shell">
@@ -43,6 +44,11 @@
       <button type="button" id="creditBtn" class="credit-pill" title="Click to refresh Kie.ai credits">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M14.5 9a2.5 2.5 0 0 0-5 0c0 2 5 1.5 5 4a2.5 2.5 0 0 1-5 0"/><path d="M12 6.5v11"/></svg>
         <span id="creditVal" class="mono">Credits</span>
+      </button>
+
+      <button type="button" id="agentOpenBtn" class="settings-trigger" title="Ask the agent which model and options to use">
+        <span aria-hidden="true">💬</span>
+        <span>Agent</span>
       </button>
 
       <button type="button" id="openSettingsBtn" class="settings-trigger" title="API Keys, Backup & Storage">
@@ -119,6 +125,10 @@
               </span>
             </div>
             <input id="charDesc" type="text" placeholder="e.g. curly dark hair, mustache, black hoodie over white tee">
+            <div id="charLookRow" class="char-look" hidden>
+              <span><b>Current look</b> (used instead of the notes): <span id="charLookText"></span></span>
+              <button type="button" id="charLookResetBtn" class="btn-xs">Original look</button>
+            </div>
           </div>
 
           <div>
@@ -149,6 +159,7 @@
             <label id="promptLabel" for="prompt" class="block-title" style="cursor:pointer">Prompt</label>
             <span class="row" style="gap:4px">
               <button type="button" id="aiUndoPrompt" class="btn-xs" hidden>Undo</button>
+              <button type="button" id="aiCheckPrompt" class="btn-soft btn-xs">🎬 Check crew</button>
               <button type="button" id="aiBtnPrompt" class="btn-ai btn-xs">✨ Enhance</button>
             </span>
           </div>
@@ -163,6 +174,7 @@
             <label for="endPrompt" class="block-title" style="cursor:pointer">End Frame Prompt (optional chain)</label>
             <span class="row" style="gap:4px">
               <button type="button" id="aiUndoEndPrompt" class="btn-xs" hidden>Undo</button>
+              <button type="button" id="aiCheckEndPrompt" class="btn-soft btn-xs">🎬 Check crew</button>
               <button type="button" id="aiBtnEndPrompt" class="btn-ai btn-xs">✨ Enhance</button>
             </span>
           </div>
@@ -361,9 +373,12 @@
         <div id="vidStoryboardBlock" class="sub-card" hidden>
           <div class="row-between">
             <span class="block-title">Multi-Shot Storyboard</span>
-            <div class="row" style="gap:5px">
+            <div class="row" style="gap:5px;flex-wrap:wrap;justify-content:flex-end">
               <button type="button" id="vidAddShotBtn" class="btn-soft btn-xs">+ Add Shot</button>
               <button type="button" id="vidSyncShotsBtn" class="btn-xs" title="Compile shots into the prompt box">Apply to Prompt</button>
+              <button type="button" id="vidUndoShotsBtn" class="btn-xs" hidden>Undo</button>
+              <button type="button" id="vidCheckShotsBtn" class="btn-soft btn-xs">🎬 Check crew</button>
+              <button type="button" id="vidEnhanceShotsBtn" class="btn-ai btn-xs">✨ Enhance all shots</button>
             </div>
           </div>
           <div id="vidShotList" class="shot-list"></div>
@@ -376,6 +391,7 @@
             <label id="vidPromptLabel" for="vidPrompt" class="block-title" style="cursor:pointer">Video Prompt</label>
             <span class="row" style="gap:4px">
               <button type="button" id="aiUndoVidPrompt" class="btn-xs" hidden>Undo</button>
+              <button type="button" id="aiCheckVidPrompt" class="btn-soft btn-xs">🎬 Check crew</button>
               <button type="button" id="aiBtnVidPrompt" class="btn-ai btn-xs">✨ Enhance</button>
             </span>
           </div>
@@ -707,8 +723,8 @@
 
       <div class="settings-group">
         <div class="row-between">
-          <span class="block-title">Anthropic API Key (Prompt Enhance)</span>
-          <span class="muted mono" style="font-size:11px">claude-sonnet-5-6 · effort: low</span>
+          <span class="block-title">Anthropic API Key (Enhance &amp; Agent)</span>
+          <span class="muted mono" style="font-size:11px">claude-sonnet-5-6 · effort: medium</span>
         </div>
         <div class="input-group">
           <input id="anthropicKey" type="password" placeholder="Paste your Anthropic API key (sk-ant-...)">
@@ -951,6 +967,11 @@
           <div id="vlbPrompt" class="lb-prompt-box"></div>
         </div>
 
+        <div id="vlbCrewWrap">
+          <button type="button" id="vlbCrewBtn" class="btn-soft btn-sm">🎬 Check crew on this video</button>
+          <div id="vlbCrew"></div>
+        </div>
+
         <div id="vlbTaskIdWrap" hidden>
           <div class="row-between" style="margin-bottom:5px">
             <span class="lb-section-title" style="margin:0">Task ID</span>
@@ -1067,6 +1088,37 @@
   </div>
 </div>
 
+<!-- AGENT CHAT PANEL -->
+<aside id="agentPanel" class="agent-panel" aria-label="Agent chat" hidden>
+  <div class="agent-head">
+    <button type="button" id="agentListBtn" class="btn-sm">Chats</button>
+    <span id="agentTitle" class="agent-title">New chat</span>
+    <button type="button" id="agentNewBtn" class="btn-sm">+ New</button>
+    <button type="button" id="agentMemoryBtn" class="btn-sm">Memory</button>
+    <button type="button" id="agentSkillsBtn" class="btn-sm">Skills</button>
+    <button type="button" id="agentCloseBtn" class="btn-sm" aria-label="Close agent">×</button>
+  </div>
+  <div id="agentLog" class="agent-log" aria-live="polite"></div>
+  <div id="agentChats" class="agent-side" hidden></div>
+  <div id="agentMemory" class="agent-side" hidden></div>
+  <div id="agentSkills" class="agent-side" hidden></div>
+  <div id="agentCompose" class="agent-compose">
+    <div id="agentMenu" class="agent-menu" role="listbox" aria-label="Skills and commands" hidden></div>
+    <div id="agentPending" class="agent-pending" hidden></div>
+    <div id="agentChips" class="agent-chips" hidden></div>
+    <textarea id="agentInput" rows="2" placeholder="Enna venum? Type / for skills…" aria-label="Message to the agent" aria-controls="agentMenu" aria-expanded="false" aria-autocomplete="list"></textarea>
+    <div class="row-between">
+      <div class="row">
+        <label class="btn-xs agent-attach">📎 Image<input id="agentFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
+        <button type="button" id="agentSlashBtn" class="btn-xs" title="Skills and commands">/ Skill</button>
+      </div>
+      <span id="agentCost" class="muted mono" title="Estimate from token counts"></span>
+      <button type="button" id="agentStopBtn" class="btn-danger btn-sm" hidden>Stop</button>
+      <button type="button" id="agentSendBtn" class="btn-primary btn-sm">Send</button>
+    </div>
+  </div>
+</aside>
+
 <!-- FLOATING TOAST NOTIFICATIONS -->
 <div id="deleteModal" class="modal-backdrop" hidden>
   <div class="modal sm">
@@ -1084,26 +1136,35 @@
 
 <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-<script src="js/01-core.js?v=3"></script>
-<script src="js/02-image-models.js?v=3"></script>
-<script src="js/03-storage.js?v=3"></script>
-<script src="js/03b-folder.js?v=3"></script>
-<script src="js/04-zip.js?v=3"></script>
-<script src="js/04b-media.js?v=3"></script>
-<script src="js/05-state-ui.js?v=3"></script>
-<script src="js/06-api.js?v=3"></script>
-<script src="js/07-image-composer.js?v=3"></script>
-<script src="js/08-image-tools.js?v=3"></script>
-<script src="js/09-image-gallery.js?v=3"></script>
-<script src="js/10-image-events.js?v=3"></script>
-<script src="js/11-video-models.js?v=3"></script>
-<script src="js/12-model-engine.js?v=3"></script>
-<script src="js/12b-subjects.js?v=3"></script>
-<script src="js/13-jobs.js?v=3"></script>
-<script src="js/14-video-studio.js?v=3"></script>
-<script src="js/14b-omni.js?v=3"></script>
-<script src="js/15-video-gallery.js?v=3"></script>
-<script src="js/16-app.js?v=3"></script>
+<script src="js/01-core.js?v=9"></script>
+<script src="js/02-image-models.js?v=9"></script>
+<script src="js/03-storage.js?v=9"></script>
+<script src="js/03b-folder.js?v=9"></script>
+<script src="js/04-zip.js?v=9"></script>
+<script src="js/04b-media.js?v=9"></script>
+<script src="js/05-state-ui.js?v=9"></script>
+<script src="js/06-api.js?v=9"></script>
+<script src="js/06-enhance-rules.js?v=9"></script>
+<script src="js/06-enhance.js?v=9"></script>
+<script src="js/06-crew.js?v=9"></script>
+<script src="js/07-image-composer.js?v=9"></script>
+<script src="js/08-image-tools.js?v=9"></script>
+<script src="js/09-image-gallery.js?v=9"></script>
+<script src="js/10-image-events.js?v=9"></script>
+<script src="js/11-video-models.js?v=9"></script>
+<script src="js/12-model-engine.js?v=9"></script>
+<script src="js/12b-subjects.js?v=9"></script>
+<script src="js/13-jobs.js?v=9"></script>
+<script src="js/14-video-studio.js?v=9"></script>
+<script src="js/14b-omni.js?v=9"></script>
+<script src="js/15-video-gallery.js?v=9"></script>
+<script src="js/16-app.js?v=9"></script>
+<script src="js/17-agent-guide.js?v=9"></script>
+<script src="js/17b-agent-skill-library.js?v=9"></script>
+<script src="js/18-agent-tools.js?v=9"></script>
+<script src="js/18b-agent-skills.js?v=9"></script>
+<script src="js/18c-agent-skills-ui.js?v=9"></script>
+<script src="js/19-agent-chat.js?v=9"></script>
 </body>
 </html>
  

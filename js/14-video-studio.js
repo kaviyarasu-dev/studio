@@ -116,6 +116,7 @@ function selectVidModel(modelKey, presetOptions = null) {
     $('vidTaskIdInput').value = '';
     $('vidPayloadPreview').hidden = true;
     vidState.urlOpenSlot = null;
+    clearEnhanceNotes('video');
     if (m.categories.includes('upscale')) setVidVariationCount(1);
   }
   if (!m.categories.includes(vidState.category)) vidState.category = m.categories[0];

@@ -84,7 +84,7 @@ function renderSubjectsPanel(host, { cfg, voicesCfg, list, voices, changed }) {
       const c = state.chars.find(x => x.id === from.value);
       if (!c || full()) return changed(true);
       const s = newSubject(safeSubjectName(c.name, [...list, ...voices]));
-      s.desc = (c.desc || '').slice(0, cfg.descMax);
+      s.desc = charNotes(c).slice(0, cfg.descMax);
       if (cfg.tag) s.tag = 'character';
       s.images = c.refs.slice(0, 4).map(r => ({ blobId: r.blobId, remoteUrl: r.remoteUrl, uploadedAt: r.uploadedAt, name: r.name || 'ref.png', media: 'image' }));
       list.push(s);

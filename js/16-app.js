@@ -48,6 +48,11 @@ function bindVideoEvents() {
     vidState.shots.push({ duration: 3, prompt: '' });
     renderVidShots();
   };
+  $('vidEnhanceShotsBtn').onclick = enhanceShots;
+  $('vidCheckShotsBtn').onclick = checkShotsCrew;
+  attachCrewCheck($('vidPrompt'), $('aiCheckVidPrompt'), 'video_main');
+  $('vidShotList').addEventListener('input', () => markCrewStale($('vidShotSummary'), 'shots'));
+  $('vidUndoShotsBtn').onclick = undoEnhanceShots;
   $('vidSyncShotsBtn').onclick = () => {
     const compiled = compileStoryboardText();
     if (!compiled) return toast('Enter at least one shot description first.', 'warn');

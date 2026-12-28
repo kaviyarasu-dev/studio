@@ -5,7 +5,7 @@
 function selectModel(modelKey, presetOptions = null) {
   const m = MODELS.find(x => x.key === modelKey);
   if (!m) return;
-  if (m.key !== state.modelKey) clearImageOverrides();
+  if (m.key !== state.modelKey) { clearImageOverrides(); clearEnhanceNotes('image'); }
   state.modelKey = m.key;
   if (!m.categories.includes(state.category)) state.category = m.categories[0];
   if (m.categories.includes('upscale') || m.categories.includes('layers')) setVariationCount(1);
@@ -229,6 +229,7 @@ function validateLive() {
   if ($('prompt').disabled !== noPrompt) {
     $('prompt').disabled = noPrompt;
     $('aiBtnPrompt').disabled = noPrompt;
+    $('aiCheckPrompt').disabled = noPrompt;
   }
   $('refsSection').hidden = m.maxRefs === 0 && !customId;
   $('promptLabel').textContent = noPrompt
@@ -279,6 +280,8 @@ async function renderCharManagePanel() {
   for (const c of state.chars) sel.add(new Option(`${c.name} (${c.refs.length} refs)`, c.id));
   sel.value = state.activeCharId;
   const ch = state.chars.find(c => c.id === state.activeCharId);
+  dropOtherCharacterNotes();
+  paintCharLook();
   $('charName').value = ch ? ch.name : '';
   $('charDesc').value = ch ? ch.desc : '';
   $('delCharBtn').disabled = !ch;

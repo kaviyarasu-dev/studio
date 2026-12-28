@@ -41,7 +41,7 @@ const getModel = () => MODELS.find(m => m.key === state.modelKey) || MODELS[0];
 const modelSupportsMask = (m = getModel()) => Array.isArray(m.options) && m.options.some(o => o.k === 'mask_url');
 
 const ANTHROPIC_MODEL = 'claude-sonnet-5-6';
-const ANTHROPIC_EFFORT = 'low';
+const ANTHROPIC_EFFORT = 'medium';
 
 // reading must not throw where the browser blocks storage (a page opened from a phone's file manager)
 function readStored(name) {

@@ -132,6 +132,9 @@ function bindEvents() {
   attachEnhanceControls($('prompt'), $('aiBtnPrompt'), $('aiUndoPrompt'), 'main');
   attachEnhanceControls($('endPrompt'), $('aiBtnEndPrompt'), $('aiUndoEndPrompt'), 'end_frame');
   attachEnhanceControls($('charDesc'), $('aiBtnCharDesc'), $('aiUndoCharDesc'), 'appearance');
+  attachCrewCheck($('prompt'), $('aiCheckPrompt'), 'main');
+  attachCrewCheck($('endPrompt'), $('aiCheckEndPrompt'), 'end_frame');
+  $('charLookResetBtn').onclick = resetCharLook;
 
   // Workspace Mode Switcher
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -169,7 +172,7 @@ function bindEvents() {
     await dbPut('characters', ch);
     await renderCharManagePanel();
     await updateStorageStats();
-    toast(`Saved character "${ch.name}".`, 'ok');
+    toast(ch.look ? `Saved "${ch.name}". The current look is still used instead of these notes; press Original look to use the notes.` : `Saved character "${ch.name}".`, 'ok', ch.look ? 6000 : 3600);
   };
   $('delCharBtn').onclick = async () => {
     if (!state.activeCharId || !confirm('Delete this character?')) return;
@@ -352,13 +355,13 @@ function bindEvents() {
       const ch = state.chars.find(c => c.id === state.activeCharId);
       if (ch) {
         charId = ch.id;
-        if (ch.desc) prefix += `Keep this character identical (${ch.name}: ${ch.desc}). `;
+        if (charNotes(ch)) prefix += `Keep this character identical (${ch.name}: ${charNotes(ch)}). `;
         for (const r of ch.refs) refQueue.push({ ref: r, onPersist: () => dbPut('characters', ch) });
       }
     } else if (state.mode === 'scene') {
       const picked = state.chars.filter(c => state.selectedSceneChars.has(c.id));
       if (picked.length) {
-        const descParts = picked.map(c => c.desc ? `${c.name} (${c.desc})` : c.name);
+        const descParts = picked.map(c => charNotes(c) ? `${c.name} (${charNotes(c)})` : c.name);
         prefix += `Maintain exact appearance of these characters from the reference images: ${descParts.join('; ')}. `;
         for (const ch of picked) {
           for (const r of ch.refs) refQueue.push({ ref: r, onPersist: () => dbPut('characters', ch) });
@@ -478,7 +481,8 @@ function bindEvents() {
       if (!$('maskModal').hidden) { $('maskModal').hidden = true; return; }
       if (!$('layerModal').hidden) { $('layerModal').hidden = true; return; }
     }
-    if (!$('vidLightboxModal').hidden && $('assetPickerModal').hidden) {
+    // the arrows move the text cursor while a crew fix is being edited
+    if (!$('vidLightboxModal').hidden && $('assetPickerModal').hidden && !e.target.matches?.('textarea, input')) {
       if (e.key === 'ArrowLeft' && vlbState.index > 0) { vlbState.index--; renderVidLightboxItem(); }
       if (e.key === 'ArrowRight' && vlbState.index < vlbState.items.length - 1) { vlbState.index++; renderVidLightboxItem(); }
     }

@@ -266,7 +266,7 @@ function optionField(opt, attr, set) {
         </span>
       </div>
       <input type="text" data-${attr}="negative_prompt" placeholder="${esc(opt.placeholder || '')}">`;
-    attachEnhanceControls(wrap.querySelector('input'), wrap.querySelector('.neg-ai-btn'), wrap.querySelector('.neg-undo-btn'), 'negative');
+    attachEnhanceControls(wrap.querySelector('input'), wrap.querySelector('.neg-ai-btn'), wrap.querySelector('.neg-undo-btn'), attr === 'vk' ? 'video_negative' : 'negative');
   } else if (opt.multiline) {
     wrap.className = 'field span-2';
     wrap.innerHTML = `<label>${esc(opt.label)}</label><textarea rows="4" data-${attr}="${opt.k}" placeholder="${esc(opt.placeholder || '')}"></textarea>`;

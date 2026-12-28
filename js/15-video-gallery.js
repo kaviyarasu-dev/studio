@@ -346,6 +346,7 @@ async function renderVidLightboxItem() {
   }
 
   $('vlbPrompt').textContent = h.prompt || '(No prompt)';
+  paintResultCrew(h, o);
   $('vlbTaskIdWrap').hidden = !h.taskId;
   if (h.taskId) $('vlbTaskIdVal').textContent = h.taskId;
 

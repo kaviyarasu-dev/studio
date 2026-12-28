@@ -255,6 +255,44 @@
   min-height: 92px;
   padding-bottom: 24px;
 }
+.enhance-notes {
+  margin-top: 6px;
+  padding: 7px 10px 9px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--warn);
+  border-radius: 9px;
+  background: var(--warn-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.enhance-notes-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.enhance-notes ul { margin: 4px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 5px; }
+.enhance-notes li { overflow-wrap: anywhere; }
+.enhance-fix { margin-left: 6px; }
+.block-label { flex-wrap: wrap; row-gap: 4px; }
+.crew-box {
+  margin-top: 6px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--acc);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.crew-ok { margin-top: 3px; }
+.crew-stale, .crew-app-note { margin-top: 5px; color: var(--warn); font-weight: 600; }
+.crew-list { list-style: none; margin: 7px 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.crew-list li { overflow-wrap: anywhere; }
+.crew-list label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; cursor: pointer; }
+.crew-list textarea { width: 100%; margin-top: 4px; font-size: 12px; }
+#vlbCrewWrap { flex-shrink: 0; }
+#vlbCrewBtn { width: 100%; }
+.lightbox-side .enhance-fix { display: none; }   /* the setting can only be changed once it is in the composer */
+.crew-use { width: 100%; margin-top: 6px; }
+.look-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 7px; overflow-wrap: anywhere; }
+.char-look { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.char-look[hidden] { display: none; }
 .prompt-foot {
   position: absolute;
   right: 10px;
