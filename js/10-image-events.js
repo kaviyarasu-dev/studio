@@ -12,7 +12,7 @@ async function reloadDataFromDB() {
   if (db.objectStoreNames.contains('video_history')) {
     vidState.hist = (await dbGetAll('video_history')).sort((a,b) => (b.createdAt||0) - (a.createdAt||0));
   }
-  await renderCharManagePanel();
+  await renderCharManagePanel({ keepText: true });
   await renderSceneCharPicker();
   await renderHistory();
   await renderVidHistory();
@@ -22,6 +22,8 @@ async function reloadDataFromDB() {
   renderVidSubjects();
   renderOmniBlock();
   await updateStorageStats();
+  state.dataRead = true;
+  if (typeof filmDataRead === 'function') filmDataRead();   // its file may still be loading
 }
 
 function setVariationCount(n) {
@@ -29,6 +31,7 @@ function setVariationCount(n) {
   $('varCount').value = v;
   document.querySelectorAll('.var-seg-btn:not(.vid-var-btn)').forEach(b => b.classList.toggle('on', Number(b.dataset.var) === v));
   $('goLabel').textContent = uploadsInFlight ? 'Uploading…' : (v > 1 ? `Generate ${v}×` : 'Generate');
+  sheetPaintFooter();
 }
 
 async function fetchCredits() {
@@ -374,7 +377,7 @@ function bindEvents() {
         if (f) files.push(f);
       }
     }
-    if (files.length && $('maskModal').hidden) {
+    if (files.length && $('maskModal').hidden && vidState.activeStudio !== 'film') {
       e.preventDefault();
       if (vidState.activeStudio === 'video') {
         const m = getVidModel();
@@ -399,12 +402,17 @@ function bindEvents() {
   $('previewPayloadBtn').onclick = () => {
     const pre = $('payloadPreview');
     try {
+      if (sheetOn()) {
+        pre.textContent = JSON.stringify(sheetPreview(), null, 2);
+        pre.hidden = false;
+        return;
+      }
       const dummyRefs = Array.from({ length: getCombinedRefCount() }, (_, i) => `<ref_url_${i+1}>`);
       const p = buildTaskPayload($('prompt').disabled ? '' : $('prompt').value.trim(), dummyRefs);
       pre.textContent = JSON.stringify(p, null, 2);
       pre.hidden = false;
     } catch (e) {
-      pre.textContent = 'Extra input JSON: ' + e.message;
+      pre.textContent = (sheetOn() ? '' : 'Extra input JSON: ') + e.message;
       pre.hidden = false;
     }
   };
@@ -447,11 +455,13 @@ function bindEvents() {
   $('clearHistBtn').onclick = () => removeHistoryEntries('image', [...state.hist], 'Clear all history entries?');
 
   // Generate Action
-  $('go').onclick = () => runImageGeneration();
+  $('go').onclick = () => sheetOn() ? sheetRun() : runImageGeneration();
 
   // Global Keyboard Shortcuts (Unified Image + Video Studio)
   document.addEventListener('keydown', e => {
     const mod = e.metaKey || e.ctrlKey;
+    // in the Film tab they would open or start something of a studio that is not on the screen
+    if (mod && vidState.activeStudio === 'film' && (e.key.toLowerCase() === 'k' || e.key === 'Enter')) return;
     if (mod && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (vidState.activeStudio === 'video') {
@@ -516,6 +526,7 @@ function bindEvents() {
 
   bindMaskEditorEvents();
   bindLayerInspectorEvents();
+  bindSheetEvents();
 }
 
 

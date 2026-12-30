@@ -47,7 +47,7 @@ const PROMPT_RULES = {
 - With a first and a last frame, describe how the one becomes the other.
 - For reference pictures, say which subject each tag or name stands for; do not rewrite their looks.`,
 
-  kling: `Kling models: write like directions to a scene: subject and action, then camera, then sound. Keep a speaker, their line and their delivery together. An order of events can be written as beats (0-2s, 2-5s). Kling lists Chinese, English, Japanese, Korean and Spanish for speech; for a line in another language add a note to check the lip movement.`,
+  kling: `Kling models: write like directions to a scene: subject and action, then camera, then sound. Keep a speaker, their line and their delivery together. An order of events can be written as beats (0-2s, 2-5s). Kling 4.5 lists 26 languages for speech: Chinese, English, Japanese, Korean, Spanish, German, Portuguese, Hindi, French, Arabic, Indonesian, Italian, Thai, Vietnamese, Russian, Turkish, Bengali, Urdu, Persian, Malay, Polish, Dutch, Swedish, Greek, Tamil and Filipino. The other Kling versions list Chinese, English, Japanese, Korean and Spanish. For a line in a language that is not in the model's list, add a note to check the lip movement.`,
   veo: `Veo models: order the text as camera, subject, action, place, style. Speech as: The woman says, "...". Sounds as "SFX: ..." and "Ambient noise: ...".`,
   omni: `Gemini Omni models: a short plain paragraph is enough. For one shot say "one continuous shot, no jump cuts". Timed beats can be written [0-3s] ..., back to back up to the clip length. Exclusions are plain sentences: No music. No subtitles.`,
   seedance: `Seedance models: order the text as subject, action, scene, style, camera, sound. Timed beats as "0-3 seconds: ..." that follow on without overlapping. Say what each reference file is for.`,
@@ -56,6 +56,9 @@ const PROMPT_RULES = {
   v2v: `Video-to-video: say how the look changes, and that the movement, timing and framing stay as they are.`,
   extend: `Video extension: write only what happens next, starting from the last moment of the source video, with the same camera, people and place. Nothing new appears without coming in.`,
   audio: `Seed Audio models: write an audio script without markup. Describe each voice in words (age, register, pace, mood). Words to be spoken go in double quotes; delivery, breaths, pauses and laughs are described outside the quotes. One continuous bed such as room tone, and three to five named effects at most. Music only if asked, otherwise end with "No music." Never make up words to speak: if none are quoted or clearly given, add none and say so in a note. For Tamil speech, add a note to check the pronunciation.`,
+  eleven: `ElevenLabs voice: every word in the box is read aloud, so the rules above about English and added detail do not apply. Keep the words exactly, in their language and script. Only fix punctuation and add at most a few tags in square brackets, such as [whispers], [sighs], [laughs] or [excitedly], where the words call for it. No description of the voice or the scene.`,
+  music: `Music: one short paragraph with the genre, instruments, tempo, mood, how it changes over time, and what to leave out. For a film score say "instrumental, no vocals". Never name an artist, a song or a film.`,
+  effect: `Sound effect: one sound, what makes it, how far away it is and how long it lasts. No music and no speech unless asked.`,
   utility: `This model cuts a picture into layers or cuts out objects. Keep the text short and literal (what to separate). Add no lighting or style.`,
 
   endFrame: `This is the end frame of a scene. The app sends the finished start frame as a reference and adds "Same scene, lighting, and style" itself. Describe what is different at the end: poses, where each person looks, expressions, objects. Keep the camera and framing the same.`,
@@ -126,8 +129,9 @@ const CREW_SKIP = {
   v2v: ['writer', 'sound', 'choreo', 'action'],
   utility: CREW_ROLES.map(r => r.key)
 };
-const crewRolesFor = family => family === 'audio'
-  ? CREW_ROLES.filter(r => ['director', 'writer', 'casting', 'sound'].includes(r.key))
+const CREW_ONLY = { audio: ['director', 'writer', 'casting', 'sound'], eleven: ['writer', 'casting', 'sound'], music: ['director', 'sound'], effect: ['director', 'sound'] };
+const crewRolesFor = family => CREW_ONLY[family]
+  ? CREW_ROLES.filter(r => CREW_ONLY[family].includes(r.key))
   : CREW_ROLES.filter(r => !(CREW_SKIP[family] || []).includes(r.key));
 const crewList = roles => roles.map(r => `- ${r.key}: ${r.name} checks ${r.checks}.`).join('\n');
 
@@ -135,6 +139,9 @@ const crewList = roles => roles.map(r => `- ${r.key}: ${r.name} checks ${r.check
 function promptFamily(m, studio) {
   if (studio === 'image') return m.categories.includes('layers') || m.key.includes('segment') ? 'utility' : 'picture';
   if (m.key.startsWith('seed_audio')) return 'audio';
+  if (m.key === 'eleven_v4') return 'eleven';
+  if (m.key === 'music_v6') return 'music';
+  if (m.key === 'sound_v6') return 'effect';
   if (m.categories.includes('avatar')) return 'avatar';
   if (m.key === 'kling_30_motion') return 'motion';
   if (m.key === 'wan_26_v2v') return 'v2v';
@@ -150,7 +157,8 @@ const PROMPT_SECTIONS = {
   picture: ['picture', 'style'], utility: ['utility'],
   video: ['video', 'style'], veo: ['video', 'veo', 'style'], omni: ['video', 'omni', 'style'], kling: ['video', 'kling', 'style'],
   seedance: ['video', 'seedance', 'style'], extend: ['video', 'extend', 'style'],
-  avatar: ['avatar', 'style'], motion: ['motion', 'style'], v2v: ['v2v', 'style'], audio: ['audio']
+  avatar: ['avatar', 'style'], motion: ['motion', 'style'], v2v: ['v2v', 'style'], audio: ['audio'],
+  eleven: ['eleven'], music: ['music'], effect: ['effect']
 };
 
 // the system prompt for one Enhance press
@@ -168,7 +176,7 @@ function promptSystem(kind, family, hasPictures) {
 
 // the same rules for the agent, which may write for any model
 const promptRulesForAgent = () => [
-  'core', 'picture', 'video', 'style', 'pictures', 'kling', 'veo', 'omni', 'seedance', 'avatar', 'motion', 'v2v', 'extend', 'audio', 'utility', 'endFrame'
+  'core', 'picture', 'video', 'style', 'pictures', 'kling', 'veo', 'omni', 'seedance', 'avatar', 'motion', 'v2v', 'extend', 'audio', 'eleven', 'music', 'effect', 'utility', 'endFrame'
 ].map(name => PROMPT_RULES[name]).join('\n\n')
   + '\n\nStoryboard shots\n' + SHOT_RULES
   + '\n\nBefore proposing a prompt, read it as this film crew and fix what each would complain about:\n' + crewList(CREW_ROLES);

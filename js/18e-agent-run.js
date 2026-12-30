@@ -5,13 +5,16 @@
    step is never run again and a task that already exists is only collected, never created twice.
    ========================= */
 let agentRunner = null;        // { chat, id, step, stop } while a plan runs
-let agentNextTag = null;       // after "Fill": the next Generate the user presses counts for that step
+let agentNextTag = draftAgentTag;   // after "Fill": the next Generate the user presses counts for that step
 let agentCredits = null;       // { at, value: Promise }
 const agentOpenSteps = new Set();   // "cardId:step" whose details are unfolded
 
 const agentStepTag = (chat, cardId, k) => `${chat.id}/${cardId}/${k}`;
 const agentTagEntry = tag => state.hist.find(h => h.agentStep === tag) || vidState.hist.find(h => h.agentStep === tag);
 const agentTagJob = tag => loadJobs().find(j => j.entry?.agentStep === tag && (j.taskIds.length || j.ready.length));
+// the page closed while this step was being sent, so running it again could pay twice
+const agentTagUnsure = tag => loadJobs().some(j => j.entry?.agentStep === tag && (j.unsure || j.sending) && !j.taskIds.length && !j.ready.length);
+const AGENT_UNSURE = 'The page closed while this step was being sent, so it may exist on Kie. Its card in the gallery helps: "I found it" collects it. If it is not there, remove the card and run this step again.';
 
 function agentStepState(chat, cardId, card, k) {
   const done = card.run?.[k];
@@ -19,8 +22,11 @@ function agentStepState(chat, cardId, card, k) {
   if (done?.done || agentTagEntry(tag)) return 'done';
   if (agentRunner?.chat === chat && agentRunner.id === cardId && agentRunner.step === k) return 'running';
   if (agentTagJob(tag)) return 'waiting';
-  return done?.error ? 'failed' : 'todo';
+  return done?.error || agentTagUnsure(tag) ? 'failed' : 'todo';
 }
+
+const agentStepError = (chat, cardId, card, k) =>
+  agentTagUnsure(agentStepTag(chat, cardId, k)) ? AGENT_UNSURE : card.run?.[k]?.error;
 
 // what step `number` (1-based) made: its i-th file and the task behind it
 function agentStepOutput(chat, cardId, number, i) {
@@ -101,6 +107,7 @@ async function agentRunStep(run, card, k) {
   const tag = agentStepTag(chat, id, k);
   const job = agentTagJob(tag);
   if (job) return agentCollectJob(job, tag);
+  if (agentTagUnsure(tag)) throw new Error(AGENT_UNSURE);
   if (setup.studio === 'none') {
     if (setup.kind === 'save_character') await agentSaveCharacter(setup, agentResolver(chat, id));
     else await agentMakeGemini(setup, agentResolver(chat, id));
@@ -216,6 +223,7 @@ function agentStepElement(chat, cardId, card, k, stepState) {
   const { pills, texts } = agentSetupDetails(s);
   const key = `${cardId}:${k}`;
   const marks = { done: '✓', running: '⏳', waiting: '⏳', failed: '✕', todo: '' };
+  const problem = stepState === 'done' || stepState === 'running' ? '' : agentStepError(chat, cardId, card, k);
   const row = document.createElement('div');
   row.className = 'agent-step ' + stepState;
   row.innerHTML = `
@@ -230,7 +238,7 @@ function agentStepElement(chat, cardId, card, k, stepState) {
       ${pills.length ? `<div class="agent-card-pills">${pills.map(p => `<span class="pill">${esc(p)}</span>`).join('')}</div>` : ''}
       ${texts.length ? `<div class="agent-card-prompt">${texts.map(t => `<p>${esc(t)}</p>`).join('')}</div>` : ''}
     </details>
-    ${stepState !== 'done' && card.run?.[k]?.error ? `<div class="agent-card-todo">${esc(card.run[k].error)}</div>` : ''}`;
+    ${problem ? `<div class="agent-card-todo">${esc(problem)}</div>` : ''}`;
   const details = row.querySelector('details');
   details.ontoggle = () => { if (details.open) agentOpenSteps.add(key); else agentOpenSteps.delete(key); };
   const fill = row.querySelector('.agent-fill');

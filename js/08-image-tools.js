@@ -145,6 +145,7 @@ function loadHistoryIntoComposer(h) {
   }
   if (h.mode && ['simple', 'character', 'scene'].includes(h.mode)) {
     state.mode = h.mode;
+    setCharMany(state.mode === 'character' ? false : state.charMany);   // an entry is one picture
     document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
     $('charPanel').hidden = state.mode !== 'character';
     $('sceneCharPanel').hidden = state.mode !== 'scene';
@@ -383,6 +384,7 @@ function bindMaskEditorEvents() {
         writeFolderFile(folderPath(rec, { label: 'mask' }), blob).catch(() => {});
       }
       chosenOf().mask_url = maskUrl;
+      state.maskLinks[maskUrl] = Date.now();
       validateLive();
       $('maskModal').hidden = true;
       toast('Mask uploaded and applied to mask_url!', 'ok');

@@ -173,8 +173,8 @@ const resultRunning = new Map();   // output -> the check in progress
 
 const resultKey = o => o.blobId || o.url;
 
-// stills spread over the clip, about two a second, between 6 and 12
-async function videoStills(blob) {
+// Opens a stored video to look at it frame by frame: `run(video, seek)`.
+async function withVideo(blob, run) {
   const url = URL.createObjectURL(blob);
   const video = document.createElement('video');
   const wait = event => new Promise((resolve, reject) => {
@@ -194,29 +194,37 @@ async function videoStills(blob) {
       video.currentTime = 1e7;
       await found;
     }
-    const duration = video.duration;
-    if (!(duration > 0) || !isFinite(duration) || !video.videoWidth) throw new Error('This video has no picture to check.');
-    const count = Math.min(12, Math.max(6, Math.ceil(duration * 2)));
-    const scale = Math.min(1, RESULT_FRAME_SIDE / Math.max(video.videoWidth, video.videoHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(video.videoWidth * scale);
-    canvas.height = Math.round(video.videoHeight * scale);
-    const g = canvas.getContext('2d');
-    const stills = [];
-    for (let i = 0; i < count; i++) {
-      const at = Math.max(0.001, i * (duration - 0.06) / (count - 1));
+    if (!(video.duration > 0) || !isFinite(video.duration) || !video.videoWidth) throw new Error('This video has no picture to check.');
+    return await run(video, async at => {
       const moved = wait('seeked');
       video.currentTime = at;
       await moved;
-      g.drawImage(video, 0, 0, canvas.width, canvas.height);
-      stills.push({ at, data: canvas.toDataURL('image/jpeg', 0.85).split(',')[1] });
-    }
-    return { duration, stills };
+    });
   } finally {
     video.removeAttribute('src');
     URL.revokeObjectURL(url);
   }
 }
+
+// stills spread over the clip, about two a second, between 6 and 12; or at the moments `pick(duration)` names
+const videoStills = (blob, pick) => withVideo(blob, async (video, seek) => {
+  const duration = video.duration;
+  const times = pick?.(duration);
+  const count = times ? times.length : Math.min(12, Math.max(6, Math.ceil(duration * 2)));
+  const scale = Math.min(1, RESULT_FRAME_SIDE / Math.max(video.videoWidth, video.videoHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  const g = canvas.getContext('2d');
+  const stills = [];
+  for (let i = 0; i < count; i++) {
+    const at = Math.max(0.001, times ? Math.min(times[i], duration - 0.02) : i * (duration - 0.06) / (count - 1));
+    await seek(at);
+    g.drawImage(video, 0, 0, canvas.width, canvas.height);
+    stills.push({ at, data: canvas.toDataURL('image/jpeg', 0.85).split(',')[1] });
+  }
+  return { duration, stills };
+});
 
 async function askResultCrew(h, o, onUsage) {
   const blob = (o.blobId && await getBlobRecord(o.blobId)) || (o.url && await downloadKieFile(o.url));

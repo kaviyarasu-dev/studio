@@ -12,6 +12,11 @@
   border-left: 1px solid var(--line-strong);
   box-shadow: var(--shadow-lg);
 }
+/* messages stand beside the open panel, or at its top on a phone, so they do not cover the Send button */
+.agent-panel:not([hidden]) ~ .toast-stack { right: calc(440px + 18px); }
+@media (max-width: 820px) {
+  .agent-panel:not([hidden]) ~ .toast-stack { top: 60px; right: 12px; bottom: auto; }
+}
 .agent-head {
   display: flex;
   align-items: center;
@@ -61,7 +66,20 @@
 .agent-card-prompt p { margin: 0 0 6px; white-space: pre-wrap; }
 .agent-card-todo { font-size: 12px; color: var(--warn); }
 
-.agent-empty { margin: auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+/* a video the agent wrote as a web page */
+.agent-comp-stage { position: relative; margin: 0 auto; background: #000; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.agent-comp-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.agent-comp-bar { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.agent-comp-bar[hidden], .agent-comp-fix[hidden] { display: none; }
+.agent-comp-bar input { flex: 1; min-width: 0; }
+.agent-comp-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.agent-comp-fix { align-self: flex-start; }
+.agent-comp-how { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.agent-comp-how code { background: var(--bg); border-radius: 4px; padding: 0 4px; }
+/* runs the page once before it is shown: in the window, so the browser does not slow it, but unseen */
+.agent-comp-probe { position: fixed; left: 0; bottom: 0; width: 160px; height: 160px; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
+
+.agent-empty { margin: auto;text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .agent-empty p { margin: 0; }
 .agent-ideas { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .agent-ideas button { white-space: normal; }

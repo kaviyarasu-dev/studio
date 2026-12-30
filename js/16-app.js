@@ -2,12 +2,14 @@
 /* --- CLEAR CACHED VIDEO/AUDIO BLOBS (PRESERVES METADATA & TASK IDS) --- */
 async function clearCachedVideoBlobs() {
   if (!confirm('Delete the Video & Audio copies kept inside the browser?\n\nFiles in your save folder are not touched. History, prompts and Task IDs are kept.')) return;
-  const blobs = await dbGetAll('blobs');
-  let freed = 0;
+  if (!await filmReadFiles()) return toast('Nothing was deleted, because the list of files used in films could not be read.', 'warn', 6000);
+  const blobs = await dbGetAll('blobs'), inFilms = filmFileIds();
+  let freed = 0, left = 0;
   const removed = new Set();
   for (const b of blobs) {
     const t = mediaOf(b);
     if (b.blob && (t === 'video' || t === 'audio')) {
+      if (inFilms.has(b.id)) { left++; continue; }
       freed += b.size || b.blob.size;
       removed.add(b.id);
       if (objUrlCache.has(b.id)) {
@@ -26,7 +28,7 @@ async function clearCachedVideoBlobs() {
   }
   await renderVidHistory();
   await updateStorageStats();
-  toast(`Freed ${(freed / (1024 * 1024)).toFixed(2)} MB (${removed.size} browser copies cleared). History metadata preserved.`, 'ok', 4500);
+  toast(`Freed ${(freed / (1024 * 1024)).toFixed(2)} MB (${removed.size} browser copies cleared). History metadata preserved.${left ? ` ${left} file(s) stay, because a film uses them.` : ''}`, 'ok', 4500);
 }
 
 function bindVideoEvents() {
@@ -179,7 +181,7 @@ function bindVideoEvents() {
   $('clearVideoBlobsBtn').onclick = () => clearCachedVideoBlobs().catch(e => toast(e.message, 'err'));
 
   $('vidPickerResultCount').textContent = `${VIDEO_MODELS.length} models`;
-  $('vidEmptyDesc').innerHTML = `Choose from ${VIDEO_MODELS.length} active Kie.ai Video, Avatar, Upscale &amp; Seed Audio 1.5 models (<span class="kbd">⌘K</span>), upload media or pull images directly from Image Studio &amp; Saved Characters, and press <span class="kbd">⌘↵</span>.`;
+  $('vidEmptyDesc').innerHTML = `Choose from ${VIDEO_MODELS.length} active Kie.ai Video, Avatar, Upscale &amp; voice, music and audio models (<span class="kbd">⌘K</span>), upload media or pull images directly from Image Studio &amp; Saved Characters, and press <span class="kbd">⌘↵</span>.`;
 
   bindOmniEvents();
 
@@ -191,7 +193,7 @@ function bindVideoEvents() {
   renderVidModelOptions();
   updateVidGoLabel();
   const savedStudio = (() => { try { return localStorage.getItem('kie_active_studio'); } catch { return 'image'; } })();
-  setActiveStudio(savedStudio === 'video' ? 'video' : 'image');
+  setActiveStudio(savedStudio);
 }
 
 (async function init() {
@@ -201,12 +203,15 @@ function bindVideoEvents() {
   bindEvents();
   bindVideoEvents();
   bindFolderEvents();
+  bindDraftEvents();
   setMode('simple');
+  draftRestore();
   try {
     db = await openDB();
     await migrateLegacyLocalStorage();
     await loadFolder();
     await reloadDataFromDB();
+    await draftCheckFiles();
     navigator.storage?.persist?.().catch(() => {});   // ask the browser not to clear it when space runs low
     if (folderState.ready) await folderConnected();
     paintFolderUi();
@@ -215,5 +220,6 @@ function bindVideoEvents() {
     $('storageStats').textContent = 'IndexedDB unavailable: ' + (err?.message || err);
     toast('Storage warning: ' + (err?.message || err), 'err');
     paintFolderUi();
+    await draftCheckFiles();
   }
 })();

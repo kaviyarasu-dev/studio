@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Plays a video that was written as a web page (HyperFrames) inside the Agent chat.
+     The app opens this in a sandbox (scripts only, no origin of its own), so the page inside
+     cannot reach the app, its keys or its storage, and nothing in it can send anything away:
+     only cdn.jsdelivr.net and Google Fonts can be loaded from. The page inside inherits this
+     policy. See js/18f-agent-composition.js. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src data: blob:; media-src data: blob:; connect-src data: blob:">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; }
+</style>
+</head>
+<body>
+<script>
+(function () {
+  'use strict';
+  var frame = null, width = 0, height = 0;
+
+  /* Runs inside the video's page, before anything else in it: it reports what goes wrong
+     and takes the play, pause and seek messages. */
+  function controller(options) {
+    var send = function (m) { m.hfc = 1; parent.postMessage(m, '*'); };
+    var seen = {}, count = 0, player = null, last = '';
+    var problem = function (kind, text) {
+      text = String(text).slice(0, 300);
+      if (seen[text] || count >= 20) return;
+      seen[text] = 1;
+      count++;
+      send({ type: 'problem', kind: kind, text: text });
+    };
+    window.__timelines = window.__timelines || {};
+
+    addEventListener('error', function (e) {
+      var el = e.target;
+      if (el && el !== window && el.tagName) {
+        var url = String(el.currentSrc || el.src || el.href || '');
+        if (/^https?:/.test(url)) problem('load', 'Could not load ' + url);
+        else if (url && url !== 'data:,') problem('error', 'Could not read the file of <' + el.tagName.toLowerCase() + (el.id ? ' id="' + el.id + '"' : '') + '>');
+        return;
+      }
+      var line = e.lineno - options.lines;
+      problem('error', (e.message || 'Script error') + (line > 0 ? ' (line ' + line + ')' : ''));
+    }, true);
+    addEventListener('unhandledrejection', function (e) { problem('error', 'Unhandled: ' + ((e.reason && e.reason.message) || e.reason)); });
+    addEventListener('securitypolicyviolation', function (e) {
+      problem('error', 'Blocked: ' + e.blockedURI + '. A video page can load only its own assets, cdn.jsdelivr.net and Google Fonts.');
+    });
+    ['warn', 'error'].forEach(function (name) {
+      var real = console[name];
+      console[name] = function () {
+        problem(name, Array.prototype.map.call(arguments, function (a) { return (a && a.message) || String(a); }).join(' '));
+        return real.apply(console, arguments);
+      };
+    });
+
+    function tick() {
+      var t = player.getTime(), playing = player.isPlaying();
+      if (playing && t >= options.duration) { player.pause(); playing = false; }
+      var now = t.toFixed(2) + playing;
+      if (now === last) return;
+      last = now;
+      send({ type: 'state', t: t, playing: playing });
+    }
+    function seek(t) {
+      try { player.seek(t); } catch (e) { problem('error', (e && e.message) || e); }
+    }
+    // goes through the video once, so that what breaks only later is reported too
+    function check() {
+      var points = [0, 0.2, 0.4, 0.6, 0.8, 0.999], i = 0;
+      (function next() {
+        if (i === points.length) { send({ type: 'checked' }); return; }
+        seek(points[i++] * options.duration);
+        setTimeout(next, 60);
+      })();
+    }
+    function ready() {
+      player = window.__player;
+      if (options.at) seek(options.at);
+      send({ type: 'ready', duration: player.getDuration() });
+      setInterval(tick, 100);
+      tick();
+      if (options.check) check();
+    }
+    // A slide deck drives itself: `hyperframes present` moves its timeline without the player,
+    // and the player would stop it after the first slide. This does what `present` does.
+    function deckPlayer() {
+      var all = window.__timelines, keys = Object.keys(all), root = document.querySelector('[data-composition-id]');
+      var tl = (root && all[root.getAttribute('data-composition-id')]) || all[keys[keys.length - 1]];
+      return tl && {
+        seek: function (t) { tl.seek(t, false); }, play: function () { tl.play(); }, pause: function () { tl.pause(); },
+        getTime: function () { return tl.time(); }, getDuration: function () { return tl.duration(); }, isPlaying: function () { return !tl.paused(); }
+      };
+    }
+    var started = Date.now(), loaded = false;
+    addEventListener('load', function () { loaded = true; });
+    var wait = setInterval(function () {
+      if (options.deck && loaded && deckPlayer()) window.__player = deckPlayer();
+      if ((options.deck ? window.__player : window.__renderReady && window.__player)) { clearInterval(wait); ready(); }
+      else if (Date.now() - started > options.wait) {
+        clearInterval(wait);
+        if (options.deck && loaded) problem('error', 'The deck registers no timeline in window.__timelines, so it cannot move between its slides.');
+        send({ type: 'failed' });
+      }
+    }, 50);
+
+    addEventListener('message', function (e) {
+      var m = e.data;
+      if (e.source !== parent || !player || !m) return;
+      if (m.hf === 'play') {
+        if (player.getTime() >= options.duration - 0.05) seek(0);
+        player.play();
+      } else if (m.hf === 'pause') player.pause();
+      else if (m.hf === 'seek') { player.pause(); seek(Number(m.t) || 0); }
+      tick();
+    });
+  }
+
+  function up(m) { m.hfp = 1; parent.postMessage(m, '*'); }
+
+  function fit() {
+    if (!frame) return;
+    var k = Math.min(innerWidth / width, innerHeight / height);
+    frame.style.transform = 'scale(' + k + ')';
+    frame.style.left = (innerWidth - width * k) / 2 + 'px';
+    frame.style.top = (innerHeight - height * k) / 2 + 'px';
+  }
+
+  function attribute(text) { return String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+
+  // right after <head>, so that the controller and the player are there before the page's own scripts
+  function inject(html, bit) {
+    var at = /<head(\s[^>]*)?>/i.exec(html) || /<html(\s[^>]*)?>/i.exec(html) || /<!doctype[^>]*>/i.exec(html);
+    if (!at) return bit + html;
+    var end = at.index + at[0].length;
+    return html.slice(0, end) + bit + html.slice(end);
+  }
+
+  function load(m) {
+    if (frame) frame.remove();
+    width = m.width;
+    height = m.height;
+    var code = controller.toString();
+    // `lines`: how far the injected code pushes the page's own lines down, for error messages
+    // no runtime: a slide deck
+    var options = { duration: m.duration, at: m.at || 0, check: !!m.check, deck: !m.runtime, wait: m.wait || 9000, lines: code.split('\n').length - 1 };
+    var bit = '<script>(' + code + ')(' + JSON.stringify(options).replace(/</g, '\\u003c') + ')<\/script>' +
+      '<style>html,body{margin:0;padding:0;overflow:hidden}</style>' +
+      (m.fonts ? '<link rel="stylesheet" href="' + attribute(m.fonts) + '">' : '') +
+      (m.runtime ? '<script src="' + attribute(m.runtime) + '"><\/script>' : '');
+    frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('allow', 'autoplay *');
+    frame.setAttribute('scrolling', 'no');
+    frame.style.width = width + 'px';
+    frame.style.height = height + 'px';
+    frame.srcdoc = inject(String(m.html), bit);
+    document.body.appendChild(frame);
+    fit();
+  }
+
+  addEventListener('resize', fit);
+  addEventListener('message', function (e) {
+    var m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (e.source === parent) {
+      if (m.hf === 'load') load(m);
+      else if (frame && m.hf) frame.contentWindow.postMessage(m, '*');
+      return;
+    }
+    if (!frame || e.source !== frame.contentWindow) return;
+    if (m.hfc) up({ type: m.type, t: m.t, playing: m.playing, duration: m.duration, kind: m.kind, text: m.text });
+    else if (m.source === 'hf-preview' && m.type === 'media-autoplay-blocked') up({ type: 'sound-blocked' });
+  });
+  up({ type: 'hello' });
+})();
+</script>
+</body>
+</html>

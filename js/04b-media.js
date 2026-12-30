@@ -141,7 +141,8 @@ function renderPaged(grid, lead, items, build) {
 }
 
 /* ---- deleting ---- */
-function blobIdsInUse() {
+// `exceptFilms`: film records that are about to go (see filmDelete)
+function blobIdsInUse(exceptFilms = []) {
   const used = new Set();
   const add = item => { if (item?.blobId) used.add(item.blobId); };
   for (const h of [...state.hist, ...vidState.hist]) (h.outputs || []).forEach(add);
@@ -151,6 +152,8 @@ function blobIdsInUse() {
   for (const list of [...Object.values(state.subjectsByModel), ...Object.values(vidState.subjectsByModel)]) subjectFiles(list).forEach(add);
   Object.values(vidState.voicesByModel).flat().forEach(v => add(v.audio));
   omniList('characters').forEach(add);
+  sheetFiles().forEach(add);
+  filmFileIds(exceptFilms).forEach(id => used.add(id));
   return used;
 }
 
@@ -203,9 +206,10 @@ async function removeHistoryEntries(kind, entries, title = 'Delete this entry?')
   owner.hist = owner.hist.filter(h => !gone.has(h.id));
   gone.forEach(id => owner.selectedHistIds.delete(id));
 
+  const filmsKnown = await filmReadFiles();   // without that list a film could lose its files
   const used = blobIdsInUse();
   let stuck = 0;
-  for (const id of ids) {
+  for (const id of filmsKnown ? ids : []) {
     if (!used.has(id) && !await deleteBlob(id, { keepFile: answer === 'keep' })) stuck++;
   }
   if (video) {
@@ -216,4 +220,5 @@ async function removeHistoryEntries(kind, entries, title = 'Delete this entry?')
   }
   await updateStorageStats();
   if (stuck) toast(`${stuck} file(s) could not be deleted and are still in the folder.`, 'warn', 6000);
+  if (!filmsKnown && ids.length) toast('The files were kept, because the list of files used in films could not be read.', 'warn', 6000);
 }

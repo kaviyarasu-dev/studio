@@ -114,7 +114,8 @@ function enhanceImageContext(kind, text = '') {
   const m = getModel();
   const customId = $('customId').value.trim();
   const st = resolveImage(m, chosenOf(), getCombinedRefCount());
-  const chars = state.mode === 'character' ? state.chars.filter(c => c.id === state.activeCharId)
+  const many = sheetOn();   // the text belongs to a whole list of characters, not to one
+  const chars = many ? [] : state.mode === 'character' ? state.chars.filter(c => c.id === state.activeCharId)
     : state.mode === 'scene' ? state.chars.filter(c => state.selectedSceneChars.has(c.id)) : [];
   const pictures = [];
   if (m.maxRefs > 0 || customId) {
@@ -122,21 +123,25 @@ function enhanceImageContext(kind, text = '') {
     state.refs.forEach((item, i) => pictures.push({ label: `reference picture ${i + 1}`, item }));
   }
   const fixable = enhanceFixable(st.view);
-  const mode = { simple: 'Simple', character: 'Character Sheet (the result becomes the reference of this character)', scene: 'Scene Frames' }[state.mode];
+  const mode = { simple: 'Simple', character: many ? 'Character Sheet for a list of characters' : 'Character Sheet (the result becomes the reference of this character)', scene: 'Scene Frames' }[state.mode];
   const lines = [
     `Studio: Image. Mode: ${mode}`,
     `Model: ${m.name}. ${m.desc}`,
     `Settings: ${enhanceSettings(st.shown) || 'none'}`,
     enhanceFixableLine(fixable)
   ];
+  if (many) {
+    lines.push(`This text is added to every picture of ${sheetUsedRows().length || 'several'} different characters. The app already writes, in front of it, how each one looks and what each picture shows: ${sheetPoses().map(p => `${p.name} (${p.text.trim()})`).join('; ')}`);
+    lines.push('So write only what all these pictures share: style, medium, light, colour, background. No person, age, face, hair, clothes, pose, framing or camera angle.');
+  }
   if (chars.some(charNotes)) {
     lines.push(`The app puts these character notes in front of the prompt when it generates, so do not repeat them: ${chars.map(c => charNotes(c) ? `${c.name} (${charNotes(c)})` : c.name).join('; ')}`);
   }
-  const named = enhanceNamedChars(text).filter(c => !chars.includes(c) && charNotes(c));
+  const named = many ? [] : enhanceNamedChars(text).filter(c => !chars.includes(c) && charNotes(c));
   if (named.length) lines.push(`Saved characters named in the text, and how they look now: ${named.map(c => `${c.name} (${charNotes(c)})`).join('; ')}`);
   if (!m.maxRefs && !customId) lines.push('This model is text only: it gets no reference pictures.');
   if (m.maxPrompt) {
-    const notes = chars.reduce((n, c) => n + c.name.length + charNotes(c).length + 4, chars.length ? 100 : 0);
+    const notes = many ? sheetLongestText() : chars.reduce((n, c) => n + c.name.length + charNotes(c).length + 4, chars.length ? 100 : 0);
     lines.push(`Length limit: under ${Math.max(200, m.maxPrompt - notes)} characters`);
   }
   if (kind === 'end_frame' && $('prompt').value.trim()) lines.push(`Start frame prompt (for continuity, do not repeat it): ${$('prompt').value.trim()}`);
@@ -208,8 +213,8 @@ function enhanceCharacterContext() {
 }
 
 /* ---------- the request ---------- */
-// reads a streamed reply into { content, stopReason, usage, badInputs }
-async function claudeReadStream(res, onText = () => {}) {
+// reads a streamed reply into { content, stopReason, usage, badInputs }; `onTool` hears that a tool call has started
+async function claudeReadStream(res, onText = () => {}, onTool = () => {}) {
   const reply = { content: [], stopReason: '', usage: {}, badInputs: new Set() };
   const partial = {};
   let finished = false;
@@ -219,7 +224,10 @@ async function claudeReadStream(res, onText = () => {}) {
   const handle = ev => {
     if (ev.type === 'error') throw new Error(ev.error?.message || 'Anthropic stream error');
     if (ev.type === 'message_start') addUsage(ev.message?.usage);
-    else if (ev.type === 'content_block_start') reply.content[ev.index] = { ...ev.content_block };
+    else if (ev.type === 'content_block_start') {
+      reply.content[ev.index] = { ...ev.content_block };
+      if (ev.content_block.type === 'tool_use') onTool(ev.content_block.name);
+    }
     else if (ev.type === 'content_block_delta') {
       const block = reply.content[ev.index], d = ev.delta;
       if (d.type === 'text_delta') { block.text += d.text; onText(d.text); }
@@ -256,12 +264,15 @@ async function claudeReadStream(res, onText = () => {}) {
   return reply;
 }
 
-async function enhanceAsk(system, content, schema, onUsage) {
-  const { model, effort } = claudeChoice('enhance');
+// `use`: whose choice of model and effort. The Film tab asks for long answers, so these are always streamed;
+// it can stop them (`signal`), and sees the text while it comes (`onText`).
+async function enhanceAsk(system, content, schema, onUsage, { use = 'enhance', effort = claudeChoice(use).effort, signal, onText } = {}) {
+  const { model } = claudeChoice(use), film = use === 'film';
   // the higher efforts think for long, so the reply is streamed and given more room
-  const stream = !['low', 'medium'].includes(effort);
+  const stream = film || !['low', 'medium'].includes(effort);
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
+    signal,
     headers: {
       'x-api-key': getAnthropicKey(),
       'anthropic-version': '2023-06-01',
@@ -271,7 +282,7 @@ async function enhanceAsk(system, content, schema, onUsage) {
     },
     body: JSON.stringify({
       model: model.id,
-      max_tokens: stream ? 64000 : 16000,
+      max_tokens: film ? 128000 : stream ? 64000 : 16000,
       ...(stream && { stream: true }),
       thinking: { type: 'adaptive' },
       output_config: { effort, format: { type: 'json_schema', schema } },
@@ -284,20 +295,23 @@ async function enhanceAsk(system, content, schema, onUsage) {
 
   let j;
   if (stream && res.ok) {
-    const reply = await claudeReadStream(res);
+    const reply = await claudeReadStream(res, onText);
     j = { content: reply.content, stop_reason: reply.stopReason, usage: reply.usage };
   } else j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error?.message || j.message || `Anthropic API error (${res.status})`);
+  if (!res.ok) {
+    throw Object.assign(new Error(j.error?.message || j.message || `Anthropic API error (${res.status})`),
+      { status: res.status, wait: Number(res.headers.get('retry-after')) || 0 });
+  }
   onUsage?.(j.usage || {}, model);
-  if (j.stop_reason === 'refusal') throw new Error('Claude declined to rewrite this text.');
-  if (j.stop_reason === 'max_tokens') throw new Error('The reply was cut off. Try a shorter prompt.');
-  if (j.stop_reason === 'schema_enforcement_failed') throw new Error('Claude returned a broken reply. Press Enhance again.');
+  if (j.stop_reason === 'refusal') throw new Error('Claude declined to work on this text.');
+  if (j.stop_reason === 'max_tokens') throw new Error('The reply was cut off. Try a shorter text.');
+  if (j.stop_reason === 'schema_enforcement_failed') throw new Error('Claude returned a broken reply. Try again.');
 
   const blocks = j.content || [];
   const last = blocks.slice(blocks.map(b => b.type).lastIndexOf('fallback') + 1).filter(b => b.type === 'text').pop();
   if (!last?.text?.trim()) throw new Error('Anthropic returned an empty response.');
   try { return JSON.parse(last.text); }
-  catch { throw new Error('Claude returned a reply the app could not read. Press Enhance again.'); }
+  catch { throw new Error('Claude returned a reply the app could not read. Try again.'); }
 }
 
 /* ---------- checking the reply ---------- */
@@ -334,14 +348,15 @@ const enhanceLooksSchema = { type: 'array', items: { type: 'object', properties:
 
 /* ---------- one prompt box ---------- */
 // kind: main, end_frame, appearance, negative, video_main, video_negative. `fixes`: only these crew problems
-async function enhancePromptWithClaude(rawText, kind, fixes = null) {
+// `given`: what Claude is told about the box, when it is not one of the composer
+async function enhancePromptWithClaude(rawText, kind, fixes = null, given = null) {
   if (!getAnthropicKey()) throw new Error('Save your Anthropic API key first.');
   const trimmed = (rawText || '').trim();
   if (!trimmed) throw new Error('Enter a prompt first before enhancing.');
 
   // everything on screen is read now, before the first await
-  const ctx = kind === 'appearance' ? enhanceCharacterContext()
-    : kind.startsWith('video') ? enhanceVideoContext(trimmed) : enhanceImageContext(kind, trimmed);
+  const ctx = given || (kind === 'appearance' ? enhanceCharacterContext()
+    : kind.startsWith('video') ? enhanceVideoContext(trimmed) : enhanceImageContext(kind, trimmed));
   const same = await enhanceSameFrames(ctx.pictures);
   const pictures = same.pictures;
   const appNotes = same.note ? [{ text: same.note }] : [];
@@ -478,11 +493,12 @@ async function resetCharLook() {
 }
 
 /* ---------- the buttons ---------- */
-function attachEnhanceControls(inputEl, aiBtn, undoBtn, fieldType) {
+// `own` = { target, context } for a box that is not one of the composer
+function attachEnhanceControls(inputEl, aiBtn, undoBtn, fieldType, own = null) {
   let prevValue = null;
   const studio = fieldType.startsWith('video') ? 'video' : 'image';
   // what the text was written for; if this changes while Claude works, the answer no longer fits
-  const target = () => fieldType === 'appearance' ? state.activeCharId : studio === 'video' ? vidState.modelKey : state.modelKey;
+  const target = own ? own.target : () => fieldType === 'appearance' ? state.activeCharId : studio === 'video' ? vidState.modelKey : state.modelKey;
 
   aiBtn.onclick = async () => {
     const current = inputEl.value.trim();
@@ -505,7 +521,7 @@ function attachEnhanceControls(inputEl, aiBtn, undoBtn, fieldType) {
     removeEnhanceNotes(enhanceAnchor(inputEl));
     const startedFor = target();
     try {
-      const result = await enhancePromptWithClaude(current, fieldType, fixes);
+      const result = await enhancePromptWithClaude(current, fieldType, fixes, own?.context());
       if (target() !== startedFor) {
         toast('The model or character changed while Claude was working, so nothing was replaced.', 'warn', 6000);
         return;
@@ -516,7 +532,7 @@ function attachEnhanceControls(inputEl, aiBtn, undoBtn, fieldType) {
       undoBtn.hidden = false;
       inputEl.dispatchEvent(new Event('input', { bubbles: true }));
       const box = showEnhanceNotes(enhanceAnchor(inputEl), studio, studio === 'video' ? vidState.modelKey : state.modelKey, result.notes, result.looks);
-      if (box && fieldType === 'appearance') box.dataset.owner = startedFor;
+      if (box && fieldType === 'appearance' && !own) box.dataset.owner = startedFor;
       toast(`Prompt enhanced with ${claudeChoice('enhance').model.name}. ${result.notes.length ? 'Read the notes under the box. ' : ''}Click Undo to revert.`, 'ok');
     } catch (err) {
       toast('Enhance error: ' + err.message, 'err', 5500);

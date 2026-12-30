@@ -184,6 +184,7 @@ function buildHistCard(h) {
 }
 
 async function renderHistory() {
+  sheetPaint();
   $('histCount').textContent = state.hist.length;
   updateHistBulkButtons();
   const grid = $('history');
@@ -216,17 +217,26 @@ function formatShortTime(ts) {
 /* =========================
    16. EXPORT / IMPORT BACKUP
    ========================= */
+// A backup is one text, and the browser holds no text above 536 million characters: about 390 MB of files.
+const BACKUP_BYTES = 350 * 1024 * 1024;
+
 async function exportBackup() {
   toast('Building JSON backup (encoding cached images)…', '', 2200);
   const blobs = await dbGetAll('blobs');
+  const sizeOf = b => b.size || b.blob?.size || 0;
+  const tooMuch = blobs.reduce((sum, b) => sum + sizeOf(b), 0) > BACKUP_BYTES;
   const blobMap = {};
-  let skipped = 0;
+  let skipped = 0, leftOut = 0, room = BACKUP_BYTES;
   for (const b of blobs) {
+    if (tooMuch && (mediaOf(b) === 'video' || sizeOf(b) > room)) { leftOut++; continue; }
     const data = b.blob || (b.path ? await readFolderFile(b) : null);
-    if (data) blobMap[b.id] = await blobToDataURL(data);
-    else skipped++;
+    if (data) {
+      blobMap[b.id] = await blobToDataURL(data);
+      room -= sizeOf(b);
+    } else skipped++;
   }
   await agentSkillState.ready;
+  const films = await filmBackup();
   const payload = {
     version: 4,
     exportedAt: new Date().toISOString(),
@@ -235,11 +245,14 @@ async function exportBackup() {
     video_history: vidState.hist,
     omni: { voices: omniList('voices'), characters: omniList('characters') },
     skills: agentSkillState.own,
+    films: films.films,
+    episodes: films.episodes,
     blobs: blobMap
   };
   const file = new Blob([JSON.stringify(payload)], { type: 'application/json' });
   triggerDownloadBlob(file, `kie-studio-backup-${new Date().toISOString().slice(0,10)}.json`);
-  toast(`Backup exported (${(file.size / 1024 / 1024).toFixed(2)} MB).${skipped ? ` ${skipped} file(s) are not in it: allow access to the folder and export again.` : ''}`, skipped ? 'warn' : 'ok', skipped ? 8000 : 3600);
+  toast(`Backup exported (${(file.size / 1024 / 1024).toFixed(2)} MB).${skipped ? ` ${skipped} file(s) are not in it: allow access to the folder and export again.` : ''}${leftOut ? ` ${leftOut} file(s), the videos first, are left out, because a backup holds only 350 MB. Keep ${folderState.handle ? 'your save folder' : 'them with "ZIP All"'} too.` : ''}${films.problem ? ` The films are not in it: ${films.problem}.` : ''}`,
+    skipped || leftOut || films.problem ? 'warn' : 'ok', skipped || leftOut || films.problem ? 10000 : 3600);
 }
 
 async function importBackup(file) {
@@ -264,10 +277,11 @@ async function importBackup(file) {
   for (const c of data.characters) await dbPut('characters', c);
   for (const h of (data.history || [])) await dbPut('history', h);
   for (const vh of (data.video_history || [])) await dbPut('video_history', vh);
+  const films = await filmTakeInBackup(data);
   await reloadDataFromDB();
   await agentSkillState.ready;
   const skills = await agentImportSkills(data.skills, 'the backup');
   if (!$('agentSkills').hidden) agentRenderSkills();
-  toast(`Imported ${data.characters.length} chars, ${(data.history || []).length} image & ${(data.video_history || []).length} video items.${skills.added.length ? ` Skills: ${skills.added.join(', ')}.` : ''}`, 'ok');
+  toast(`Imported ${data.characters.length} chars, ${(data.history || []).length} image & ${(data.video_history || []).length} video items${films ? `, ${films} film(s)` : ''}.${skills.added.length ? ` Skills: ${skills.added.join(', ')}.` : ''}`, 'ok');
 }
 

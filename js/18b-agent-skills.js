@@ -170,8 +170,8 @@ function agentDownloadSkill(skill) {
 }
 
 /* ---------- reading .zip ---------- */
-async function agentInflate(data, limit) {
-  const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+async function agentInflate(data, limit, format = 'deflate-raw') {
+  const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream(format)).getReader();
   const parts = [];
   let size = 0;
   for (;;) {
@@ -202,10 +202,9 @@ function agentZipEntries(buffer) {
     if (name.endsWith('/') || name.split('/').some(part => part.startsWith('.') || part === '__MACOSX')) continue;
     entries.push({
       name,
-      read: async () => {
+      read: async (limit = AGENT_SKILL_LIMITS.file * 4) => {
         const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
         const data = bytes.subarray(start, start + packed);
-        const limit = AGENT_SKILL_LIMITS.file * 4;
         if (method !== 0 && method !== 8) throw new Error('This .zip uses a compression the app cannot read.');
         if (method === 0 && data.length > limit) throw new Error('A file in the .zip is too large.');
         return decoder.decode(method === 0 ? data : await agentInflate(data, limit));

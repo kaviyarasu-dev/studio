@@ -49,7 +49,7 @@ async function agentSaveChat(chat) {
 
 /* ---------- the request ---------- */
 // `picked` = { model, effort } from the two choices under the chat
-async function agentRequest(chat, picked, signal, onText) {
+async function agentRequest(chat, picked, signal, onText, onTool) {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     signal,
@@ -78,7 +78,7 @@ async function agentRequest(chat, picked, signal, onText) {
     const j = await res.json().catch(() => ({}));
     throw new Error(j.error?.message || `Anthropic API error (${res.status})`);
   }
-  return claudeReadStream(res, onText);
+  return claudeReadStream(res, onText, onTool);
 }
 
 // what goes back to the API as this assistant turn
@@ -115,6 +115,7 @@ async function agentRunTool(chat, block) {
   if (block.name === 'get_studio_state') return done(agentStudioState(chat));
   if (block.name === 'get_history') return done(agentHistory(input));
   if (['load_skill', 'read_skill_file', 'save_skill'].includes(block.name)) return agentRunSkillTool(chat, block, input, done, failed);
+  if (block.name === 'show_composition') return agentCompTool(chat, block, input, done, failed);
   if (block.name === 'check_video') {
     const videos = agentVideos();
     const number = Math.max(1, Math.round(Number(input.number) || 1));
@@ -248,7 +249,12 @@ async function agentSend() {
     for (let round = 0; round < AGENT_MAX_ROUNDS; round++) {
       agentState.liveText = '';
       agentPaintLive();
-      const reply = await agentRequest(chat, picked, stop.signal, delta => { agentState.liveText += delta; agentPaintLive(); });
+      const reply = await agentRequest(chat, picked, stop.signal, delta => { agentState.liveText += delta; agentPaintLive(); }, tool => {
+        // a whole video page arrives as one long tool call, during which no text comes
+        if (tool !== 'show_composition') return;
+        agentState.liveText += `${agentState.liveText ? '\n\n' : ''}Writing the video… this can take a few minutes.`;
+        agentPaintLive();
+      });
       agentAddCost(chat, reply.usage, picked.model);
       if (reply.stopReason === 'refusal') throw new Error('Claude declined to answer this. Try wording it differently.');
 
@@ -386,6 +392,7 @@ function agentCardElement(chat, id, card) {
   if (card.note) return agentBubble('note', esc(card.note));
   if (card.skill) return agentSkillCardElement(chat, card);
   if (card.plan) return agentPlanElement(chat, id, card);
+  if (card.composition) return agentCompElement(chat, id, card);
   const s = agentNormalSetup(card.setup), isVideo = s.studio === 'video';
   const { pills, texts } = agentSetupDetails(s);
 
@@ -517,7 +524,7 @@ async function agentDeleteChat(chat) {
   agentState.chats = agentState.chats.filter(c => c !== chat);
   if (agentState.chat === chat) agentState.chat = null;
   await agentStore('chats', 'readwrite', s => s.delete(chat.id));
-  for (const f of chat.files) await agentStore('files', 'readwrite', s => s.delete(f.fileId));
+  for (const f of [...chat.files, ...(chat.compFiles || [])]) await agentStore('files', 'readwrite', s => s.delete(f.fileId));
   agentRender();
 }
 
@@ -577,6 +584,7 @@ function agentRenderMemory() {
 // 'log', 'chats', 'memory' or 'skills'
 function agentShowView(view) {
   agentSlashClose();
+  if (view !== 'log') agentCompPause();
   $('agentLog').hidden = view !== 'log';
   $('agentChats').hidden = view !== 'chats';
   $('agentMemory').hidden = view !== 'memory';
@@ -594,7 +602,10 @@ function agentOpen() {
   $('agentInput').focus();
 }
 
-function agentClose() { $('agentPanel').hidden = true; }
+function agentClose() {
+  agentCompPause();   // a preview must not go on sounding behind a closed panel
+  $('agentPanel').hidden = true;
+}
 
 function agentBindEvents() {
   const panel = $('agentPanel');

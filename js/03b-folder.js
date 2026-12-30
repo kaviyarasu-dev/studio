@@ -8,6 +8,7 @@
 const FOLDER_DB = 'kie_studio_folder';
 const OLD_HISTORY_FILE = 'kie-old-history.json';
 const MEDIA_DIR = { image: 'images', video: 'videos', audio: 'audio' };
+const FOLDER_PATH = /^(images|videos|audio|uploads)\/[^\\/]+$/;   // the only places a list read from the folder may name
 const folderState = { handle: null, ready: false, warned: false, oldHistory: null };
 
 const folderSupported = () => typeof window.showDirectoryPicker === 'function' && location.protocol !== 'file:';
@@ -187,6 +188,7 @@ async function folderConnected() {
   await renderRefs();
   await renderVidSlots();
   paintFolderUi();
+  if (typeof filmCopyOutdated === 'function') await filmCopyOutdated();   // its file may still be loading
 }
 
 /* ---- history carried over from the single-file studio ---- */
@@ -208,7 +210,7 @@ async function importOldHistory() {
   if (!data) return;
   let missing = 0;
   for (const rec of data.blobs || []) {
-    if (!/^(images|videos|audio|uploads)\/[^\\/]+$/.test(rec.path || '') || await dbGet('blobs', rec.id)) continue;
+    if (!FOLDER_PATH.test(rec.path || '') || await dbGet('blobs', rec.id)) continue;
     const there = await folderFile(rec.path).then(h => h.getFile()).then(f => f.size === rec.size, () => false);
     if (there) await dbPut('blobs', rec);
     else missing++;

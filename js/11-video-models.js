@@ -8,7 +8,7 @@ const VIDEO_CATEGORIES = [
   { id: 'v2v_motion', label: 'V2V, Motion & Extend' },
   { id: 'avatar',     label: 'Avatar & Lip-Sync' },
   { id: 'upscale',    label: 'Video Upscale' },
-  { id: 'audio',      label: 'Seed Audio 1.5 & Audio' }
+  { id: 'audio',      label: 'Voice, music & audio' }
 ];
 
 const PIX_RATIOS = ['16:9','4:3','3:2','21:9','1:1','9:16','3:4','2:3'];
@@ -22,6 +22,14 @@ const AUD_MP3_WAV = ['audio/mpeg','audio/mp3','audio/wav','audio/x-wav','audio/w
 const AUD_MP3 = ['audio/mpeg','audio/mp3'];
 const VID_MP4_MOV = ['video/mp4','video/quicktime'];
 const VID_MP4_MOV_MKV = ['video/mp4','video/quicktime','video/x-matroska','video/mkv'];
+
+// Kling 4.5: English text may be 52,000 characters long, other languages 20,000, mixed text in proportion
+function kling45PromptShare(text) {
+  const english = (text.match(/[A-Za-z]/g) || []).length;
+  const other = (text.match(/[^\x00-\x7F]/g) || []).length;
+  const share = other ? other / (english + other) : 0;
+  return text.length * ((1 - share) / 52000 + share / 20000);
+}
 
 const slotDef = (id, label, media, max, field, extra = {}) => ({
   ...extra, id, label, media, max, field,
@@ -42,6 +50,18 @@ const lastNeedsFirst = c => (c.n.lastFrame && !c.n.firstFrame) ? 'A Last Frame n
 const videoAge = (h, days) => Date.now() - (h.createdAt || 0) < days * 86400000;
 
 const VEO_KEYS = ['veo31_gen','veo31_extend'];
+
+// --- ElevenLabs v4 voices: name -> voice id, which also names the free preview file
+const ELEVEN_VOICES = {
+  Adam: 'pNInz6obpgDQGcFmaJgB', Alice: 'Xb7hH8MSUJpSbSDYk0k2', Bill: 'pqHfZKP75CvOlQylNhV4', Brian: 'nPczCjzI2devNBz1zQrb', Callum: 'N2lVS1w4EtoT3dr4eOWO',
+  Charlie: 'IKne3meq5aSn9XLyUdCD', Chris: 'iP95p4xoKVk53GoZ742B', Daniel: 'onwK4e9ZLuTAKqWW03F9', Eric: 'cjVigY5qzO86Huf0OWal', George: 'JBFqnCBsd6RMkjVDRZzb',
+  Harry: 'SOYHLrjzK2X1ezoPC6cr', Jessica: 'cgSgspJ2msm6clMCkdW9', Laura: 'FGY2WhTYpPnrIDTdsKH5', Liam: 'TX3LPaxmHKxFdv7VOQHJ', Lily: 'pFZP5JQG7iQjIQuC4Bku',
+  Matilda: 'XrExE9yKIg1WjnnlVkGX', River: 'SAz9YHcvj6GT2YYXdXww', Roger: 'CwhRBWXzGAHq8TQ4Fs17', Sarah: 'EXAVITQu4vr4xnSDxMaL', Will: 'bIHbv24MWmeRgasZH58o'
+};
+const ELEVEN_PREVIEW = id => `https://static.aiquickdraw.com/elevenlabs/voice/${id}.mp3`;
+const ELEVEN_LANGUAGES = { ta: 'Tamil', en: 'English', hi: 'Hindi', te: 'Telugu', ml: 'Malayalam', kn: 'Kannada', mr: 'Marathi', bn: 'Bengali', ur: 'Urdu', zh: 'Chinese', ja: 'Japanese', ko: 'Korean', es: 'Spanish', de: 'German', pt: 'Portuguese', fr: 'French', ar: 'Arabic', id: 'Indonesian', it: 'Italian', th: 'Thai', vi: 'Vietnamese', ru: 'Russian', tr: 'Turkish', fa: 'Persian', ms: 'Malay', pl: 'Polish', nl: 'Dutch', sv: 'Swedish', el: 'Greek', fil: 'Filipino' };
+const ELEVEN_FILTERS = { phone: 'A phone', bright_phone: 'A bright phone', low_quality_phone: 'A bad phone line', old_radio: 'An old radio', cheap_microphone: 'A cheap microphone', robot: 'A robot' };
+const SUNO_VERSIONS = ['V6', 'V6_MINI', 'V6_WILD', 'V6_1', 'V6_1_WILD'];
 
 // --- Seedance (ByteDance). Not in Kie's live model list, so there is no official schema to check against.
 const seedanceSlots = (img, vid, aud) => [
@@ -235,8 +255,36 @@ const VIDEO_MODELS = [
     ],
     validate(c) {
       if (lastNeedsFirst(c)) return lastNeedsFirst(c);
-      if (c.prompt.length > 22000 && /[^\x00-\x7F]/.test(c.prompt)) return 'Kling 4.5: non-English prompts are limited to 22,000 characters.';
-      return null;
+      const share = kling45PromptShare(c.prompt);
+      return share > 1 ? `Kling 4.5: the prompt is ${Math.ceil((share - 1) * 100)}% too long. All English it may have 52,000 characters, without English 20,000, and mixed text something in between.` : null;
+    }
+  },
+  {
+    key: 'kling_45_ref',
+    refTags: { imageRefs: '@image_' },
+    name: 'Kling 4.5 Preview (Reference-to-Video)',
+    categories: ['flagship'],
+    apiType: 'jobs',
+    outputType: 'video',
+    upscaleTarget: 'topaz_video_upscale',
+    desc: 'Up to 9 pictures of people, places and things as references (@image_1 … @image_9), 480p / 1080p, 3–45 s, native audio. The clip may open with the reference pictures for a few frames. A Draft can be upgraded to 1080p later.',
+    t2v: 'kling-4.5-preview/reference-to-video',
+    maxPrompt: 20000,
+    promptRequired: true,
+    supportsMultiShot: true,
+    slots: [
+      slotDef('imageRefs', 'Reference Images (@image_1…, up to 9)', 'image', 9, 'image_urls', { asArray: true, required: true, types: IMG_JPG_PNG, maxMB: 30 })
+    ],
+    options: [
+      optCheck('draft','Draft (cheaper 480p preview)',false),
+      optSelect('resolution','Resolution', c => c.o.draft ? ['480p'] : ['480p','1080p'], '1080p'),
+      optNum('duration','Duration (3–45 sec)',3,45,5,1,{ int: true }),
+      optSelect('aspect_ratio','Aspect Ratio',['16:9','9:16','1:1','21:9','4:3','3:4'],'16:9')
+    ],
+    validate(c) {
+      if (!c.o.draft) return null;
+      const unnamed = Array.from({ length: c.n.imageRefs || 0 }, (_, i) => `@image_${i + 1}`).filter(tag => !new RegExp(tag + '(?!\\d)').test(c.prompt));
+      return unnamed.length ? `Kling 4.5 Draft: every reference picture has to be named in the prompt. Missing: ${unnamed.join(', ')}.` : null;
     }
   },
   {
@@ -247,7 +295,7 @@ const VIDEO_MODELS = [
     outputType: 'video',
     needsTaskId: true,
     taskIdField: 'draft_task_id',
-    sources: h => h.modelKey === 'kling_45_preview' && h.options?.draft === true && videoAge(h, 14),
+    sources: h => ['kling_45_preview', 'kling_45_ref'].includes(h.modelKey) && h.options?.draft === true && videoAge(h, 14),
     upscaleTarget: 'topaz_video_upscale',
     desc: 'Turns a Kling 4.5 Draft result (made in the last 14 days) into a 1080p video.',
     t2v: 'kling-4.5-preview/draft-to-video',
@@ -1375,6 +1423,78 @@ const VIDEO_MODELS = [
       if (!/["“”«»「」『』]/.test(c.prompt)) return 'Put the exact words to be spoken in "quotes" (music-only or effects-only prompts are rejected).';
       return null;
     }
+  },
+
+  // --- 7. VOICE, MUSIC, SOUND EFFECTS ---
+  {
+    key: 'eleven_v4',
+    name: 'ElevenLabs v4 — Voice',
+    categories: ['audio'],
+    apiType: 'jobs',
+    outputType: 'audio',
+    desc: 'Reads your words aloud in one of 20 voices; Tamil is among its languages. Tags such as [whispers] or [sighs] work. About 11.2 credits per 1,000 characters.',
+    t2v: 'elevenlabs/text-to-speech-v4',
+    maxPrompt: 10000,
+    promptRequired: true,
+    slots: [],
+    options: [
+      optSelect('voice','Voice',Object.keys(ELEVEN_VOICES),'Sarah'),
+      optSelect('language_code','Language',['', ...Object.keys(ELEVEN_LANGUAGES)],'',{ labels: { '': 'Automatic', ...ELEVEN_LANGUAGES } }),
+      optNum('stability','Stability (0 to 1)',0,1,0.5,0.05,{ num: true }),
+      optNum('similarity_boost','Similarity (0 to 1)',0,1,0.75,0.05,{ num: true }),
+      optSelect('filter','Sounds through',['', ...Object.keys(ELEVEN_FILTERS)],'',{ ui: true, labels: { '': 'Nothing', ...ELEVEN_FILTERS } }),
+      optSelect('noise','Background noise',['','call_center','cafe','city','keyboard'],'',{ ui: true, labels: { '': 'None' } }),
+      optSelect('room','Room or place',['','small_room','big_room','hall','tunnel','street','valley','forest'],'',{ ui: true, labels: { '': 'None' } })
+    ],
+    finish(input, c) {
+      if (input.prompt) input.text = input.prompt;
+      delete input.prompt;
+      const { filter, noise, room } = c.o;
+      if (filter || noise || room) input.audio_effects = { ...(filter && { filter_preset_id: filter }), ...(noise && { background_noise_id: noise }), ...(room && { environment_id: room }) };
+    }
+  },
+  {
+    key: 'music_v6',
+    name: 'Suno V6 — Music',
+    categories: ['audio'],
+    apiType: 'jobs',
+    outputType: 'audio',
+    desc: 'Music from a description: genre, instruments, tempo, mood. One press gives more than one version. 12 credits, 24 with Max.',
+    t2v: 'ai-music-api/generate',
+    maxPrompt: 1000,
+    promptRequired: true,
+    slots: [],
+    options: [
+      optSelect('model','Version',SUNO_VERSIONS,'V6'),
+      optCheck('instrumental','No singing (instrumental)',true),
+      optText('title','Title (optional)',''),
+      optNum('duration','Length in seconds (a wish, not a promise)',10,360,'',1,{ int: true }),
+      optText('negative_tags','Leave out (optional)',''),
+      optCheck('max_mode','Max quality (twice the credits)',false)
+    ],
+    finish(input, c) {
+      input.custom_mode = true;
+      if (input.prompt) input.style = input.prompt;
+      delete input.prompt;
+      input.title = (input.title || c.prompt).slice(0, 80) || 'Music';
+    }
+  },
+  {
+    key: 'sound_v6',
+    name: 'Suno V6 — Sound effect',
+    categories: ['audio'],
+    apiType: 'jobs',
+    outputType: 'audio',
+    desc: 'One sound effect or a room tone from a description. About 2.5 credits.',
+    t2v: 'ai-music-api/sounds',
+    maxPrompt: 500,
+    promptRequired: true,
+    slots: [],
+    options: [
+      optSelect('model','Version',SUNO_VERSIONS,'V6'),
+      optCheck('sound_loop','Loops without a seam',false),
+      optNum('sound_tempo','Tempo in BPM (optional)',1,300,'',1,{ int: true })
+    ]
   }
 ];
 

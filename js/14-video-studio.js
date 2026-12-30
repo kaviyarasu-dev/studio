@@ -75,19 +75,21 @@ function renderVidSubjects() {
 }
 
 function setActiveStudio(studio) {
-  const s = studio === 'video' ? 'video' : 'image';
+  const s = ['video', 'film'].includes(studio) ? studio : 'image';
   vidState.activeStudio = s;
   try { localStorage.setItem('kie_active_studio', s); } catch {}
   document.querySelectorAll('[data-studio]').forEach(b => b.classList.toggle('on', b.dataset.studio === s));
   $('imgWorkspace').hidden = s !== 'image';
   $('vidWorkspace').hidden = s !== 'video';
+  $('filmWorkspace').hidden = s !== 'film';
   $('imgModeSwitch').hidden = s !== 'image';
   $('vidModeSwitch').hidden = s !== 'video';
   if (s === 'video') {
     refreshVidTaskIdPicker();
     renderVidSubjects();   // characters may have been added in the Image Studio meanwhile
     validateVidLive();
-  } else renderImageSubjects();
+  } else if (s === 'image') renderImageSubjects();
+  else if (typeof filmShow === 'function') filmShow();   // while the app starts, its file is not loaded yet; it draws itself then
 }
 
 function setVidMode(mode) {
@@ -729,6 +731,7 @@ function validateVidLive() {
   const warns = videoWarnings(m, a);
   $('vidModelWarn').textContent = warns.join(' · ');
   $('vidModelWarnBox').hidden = warns.length === 0;
+  draftSoon();
   return warns;
 }
 
@@ -890,17 +893,27 @@ function buildVidRequest(composer, urlsBySlot) {
 const AUDIO_EXT = ['wav','mp3','m4a','ogg','flac','aac'];
 
 async function saveVideoResult(job, results) {
+  const id = job.id.replace(/^job/, 'vhist');
+  // saved already: the page closed just before the job was crossed off
+  const saved = vidState.hist.find(h => h.id === id);
+  if (saved) {
+    if (saved.agentStep) agentOnResult(saved);
+    await tellFilm(saved);
+    return saved;
+  }
   const outputs = [];
   for (const r of results) {
     const type = r.role === 'lastFrame' ? 'image' : AUDIO_EXT.includes(inferExt(null, r.url)) ? 'audio' : job.entry.outputType;
-    const saved = await cacheGeneratedMedia(r.url, type, job.entry.modelKey);
-    outputs.push({ ...saved, taskId: r.taskId, ...(r.label && { label: r.label }), ...(r.role && { role: r.role }) });
+    // a film clip is kept whatever the switch says: it is made into a film later, and Kie deletes it after 14 days
+    const file = await cacheGeneratedMedia(r.url, type, job.entry.modelKey, !!job.entry.film);
+    outputs.push({ ...file, taskId: r.taskId, ...(r.label && { label: r.label }), ...(r.role && { role: r.role }), ...(r.seconds && { seconds: r.seconds }), ...(r.trackId && { trackId: r.trackId }) });
   }
   const taskIds = [...new Set(results.map(r => r.taskId).filter(Boolean))];
-  const entry = { id: job.id.replace(/^job/, 'vhist'), createdAt: job.createdAt, ...job.entry, taskId: taskIds[0] || '', taskIds, outputs };
+  const entry = { id, createdAt: job.createdAt, ...job.entry, taskId: taskIds[0] || '', taskIds, outputs };
   await dbPut('video_history', entry);
   vidState.hist = [entry, ...vidState.hist.filter(h => h.id !== entry.id)].sort((a, b) => b.createdAt - a.createdAt);
   if (entry.agentStep) agentOnResult(entry);
+  await tellFilm(entry);
   await renderVidHistory();
   refreshVidTaskIdPicker();
   await updateStorageStats();
@@ -908,8 +921,14 @@ async function saveVideoResult(job, results) {
 }
 
 
-async function cacheGeneratedMedia(origUrl, defaultMediaType = 'video', label = '') {
-  if (!getAutoCacheVideo()) {
+// The film's file may not be loaded yet; it looks in the history itself then. A film that cannot be written
+// must not stop the result from being saved.
+async function tellFilm(entry) {
+  if (entry.film && typeof filmOnResult === 'function') await filmOnResult(entry).catch(e => toast('The clip is in the Video history, but the film could not take it: ' + e.message, 'warn', 8000));
+}
+
+async function cacheGeneratedMedia(origUrl, defaultMediaType = 'video', label = '', always = false) {
+  if (!always && !getAutoCacheVideo()) {
     return { url: origUrl, blobId: null, cached: false, mediaType: defaultMediaType };
   }
   const blob = await downloadKieFile(origUrl);
@@ -938,6 +957,40 @@ async function manualCacheOutput(h, outIdx) {
   await updateStorageStats();
   toast(`Cached locally (${formatBytes(blob.size)})!`, 'ok');
   return true;
+}
+
+/* Prepares the files, builds the request and runs the job to its end: what the Generate button and the Film tab
+   share. No screen. `aborted` is asked before the task is created; the rest goes to runJob, whose result comes back. */
+async function launchVideo({ m, snapshot, files, count = 1, entry, jobId = uid('job'), foreground = false, strict = false, onSent, aborted = () => false }, onStatus = () => {}) {
+  if (!snapshot.customId) {
+    for (const f of files) if (f.slot.media === 'image') f.items = await fitImages(f.items, f.slot.types, f.slot.maxMB);
+    for (const s of snapshot.subjects) s.images = await fitImages(s.images, m.subjects.imageTypes, m.subjects.imageMB);
+    for (const { slot, items } of files) await checkFiles(items, slot.types, slot.maxMB, slot.label, m.name);
+    if (snapshot.subjects.length) await checkSubjectFiles(m.subjects, snapshot.subjects, m.name);
+  }
+  if (snapshot.subjects.length || snapshot.voices.length) onStatus('Preparing elements…');
+  const subjects = await subjectUrls(snapshot.subjects);
+  const voices = await voiceUrls(snapshot.voices);
+  const urls = {};
+  for (const { slot, items } of files) {
+    urls[slot.id] = [];
+    for (let i = 0; i < items.length; i++) {
+      onStatus(`Preparing ${slot.label} (${i + 1}/${items.length})…`);
+      urls[slot.id].push(await ensureFreshRemoteUrl(items[i], null));
+    }
+  }
+  if (aborted()) throw new Error('Stopped before the task was created.');
+
+  const req = buildVideoRequest(m, { ...snapshot, bag: urls, subjects, voices });
+  onStatus(count > 1 ? `Launching ${count} parallel jobs on ${req.modelId}…` : `Submitting task to ${req.modelId}…`);
+  const job = { id: jobId, studio: 'video', createdAt: Date.now(), taskIds: [], ready: [], entry: { modelId: req.modelId, ...entry } };
+  return runJob(job, {
+    body: req.body, count, foreground, strict,
+    onSent: () => onSent?.(job),
+    onTick: (stateName, done) => onStatus(stateName === 'saving'
+      ? (entry.film || getAutoCacheVideo() ? 'Saving output file(s)…' : 'Saving output link(s)…')
+      : (count > 1 ? `Jobs: ${done}/${count} done (${stateName})…` : `Rendering (${stateName})…`))
+  });
 }
 
 /* What the Video Studio's Generate button does. Returns { entry } or { error }, which a running
@@ -1001,51 +1054,16 @@ async function runVideoGeneration({ tag = '' } = {}) {
   }, 1000);
 
   try {
-    if (!snapshot.customId) {
-      for (const f of files) if (f.slot.media === 'image') f.items = await fitImages(f.items, f.slot.types, f.slot.maxMB);
-      for (const s of snapshot.subjects) s.images = await fitImages(s.images, m.subjects.imageTypes, m.subjects.imageMB);
-      for (const { slot, items } of files) await checkFiles(items, slot.types, slot.maxMB, slot.label, m.name);
-      if (snapshot.subjects.length) await checkSubjectFiles(m.subjects, snapshot.subjects, m.name);
-    }
-    if (snapshot.subjects.length || snapshot.voices.length) $('vidJobStatusText').textContent = 'Preparing elements…';
-    const subjects = await subjectUrls(snapshot.subjects);
-    const voices = await voiceUrls(snapshot.voices);
-    const urls = {};
-    for (const { slot, items } of files) {
-      urls[slot.id] = [];
-      for (let i = 0; i < items.length; i++) {
-        $('vidJobStatusText').textContent = `Preparing ${slot.label} (${i + 1}/${items.length})…`;
-        urls[slot.id].push(await ensureFreshRemoteUrl(items[i], null));
-      }
-    }
-    if (vidState.pollingAbort) throw new Error('Stopped before the task was created.');
-
-    const req = buildVideoRequest(m, { ...snapshot, bag: urls, subjects, voices });
-    $('vidJobStatusText').textContent = count > 1
-      ? `Launching ${count} parallel jobs on ${req.modelId}…`
-      : `Submitting task to ${req.modelId}…`;
-
-    const job = {
-      id: uid('job'), studio: 'video', createdAt: Date.now(), taskIds: [], ready: [],
-      entry: {
-        modelKey: m.key, modelId: req.modelId, modelName: m.name, category,
-        apiType: 'jobs', outputType: m.outputType || 'video',
-        variations: count > 1 ? count : 1, prompt: snapshot.prompt,
-        options: st.shown, extraJson, sourceTaskId: snapshot.taskId,
-        ...(m.omni && { omni: { voices: [...snapshot.omni.voices], characters: snapshot.omni.characters.map(x => x.id) } }),
-        ...(stepTag && { agentStep: stepTag })
-      }
+    const entry = {
+      modelKey: m.key, modelName: m.name, category,
+      apiType: 'jobs', outputType: m.outputType || 'video',
+      variations: count > 1 ? count : 1, prompt: snapshot.prompt,
+      options: st.shown, extraJson, sourceTaskId: snapshot.taskId,
+      ...(m.omni && { omni: { voices: [...snapshot.omni.voices], characters: snapshot.omni.characters.map(x => x.id) } }),
+      ...(stepTag && { agentStep: stepTag })
     };
-    const res = await runJob(job, {
-      body: req.body,
-      count,
-      foreground: true,
-      onTick: (stateName, done) => {
-        $('vidJobStatusText').textContent = stateName === 'saving'
-          ? (getAutoCacheVideo() ? 'Saving output file(s)…' : 'Saving output link(s)…')
-          : (count > 1 ? `Jobs: ${done}/${count} done (${stateName})…` : `Rendering (${stateName})…`);
-      }
-    });
+    const res = await launchVideo({ m, snapshot, files, count, entry, foreground: true, aborted: () => vidState.pollingAbort },
+      text => { $('vidJobStatusText').textContent = text; });
 
     const anyUncached = res.outputs.some(o => !o.cached);
     const errNote = res.errors.length ? ` (${res.errors.length} failed: ${res.errors[0]})` : '';

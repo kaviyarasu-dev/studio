@@ -653,7 +653,7 @@ function agentSnapshot(setup) {
   if (setup.studio === 'image') {
     return {
       studio: 'image', key, activeStudio: vidState.activeStudio,
-      modelKey: state.modelKey, category: state.category, mode: state.mode,
+      modelKey: state.modelKey, category: state.category, mode: state.mode, charMany: state.charMany,
       chosen: agentClone(state.chosenByModel[key]), subjects: agentClone(state.subjectsByModel[key]),
       prompt: $('prompt').value, endPrompt: $('endPrompt').value,
       refs: [...state.refs], activeCharId: state.activeCharId, scene: [...state.selectedSceneChars],
@@ -712,6 +712,7 @@ async function agentApplyImage(setup, all, elements) {
   setActiveStudio('image');
   clearImageOverrides();
   if (setup.mode === 'character') {
+    state.charMany = false;   // the setup is about one character
     state.activeCharId = saved ? saved.id : '';   // a new character must not go into the one that was open
     if (saved && character.notes && character.notes !== charNotes(saved)) {
       before.note = { id: saved.id, desc: saved.desc, look: saved.look };
@@ -811,6 +812,7 @@ async function agentUndo(before) {
     }
     state.activeCharId = before.activeCharId;
     state.selectedSceneChars = new Set(before.scene);
+    state.charMany = before.charMany;
     setMode(before.mode);
     state.refs = [...before.refs];
     agentRestore(state.subjectsByModel, key, before.subjects);

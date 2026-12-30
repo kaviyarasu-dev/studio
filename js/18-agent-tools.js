@@ -205,6 +205,22 @@ const AGENT_TOOLS = [
       },
       required: ['name', 'description', 'instructions']
     }
+  },
+  {
+    name: 'show_composition',
+    description: 'Show the user a video or slide deck that you write yourself as one web page (HyperFrames): animated text, explainers, charts, title cards, captions, or motion graphics around pictures and clips they already have. The app checks it, plays it in the chat and offers a .zip from which a computer makes the MP4. It uses no Kie model and no Kie credits. Load the "hyperframes" skill first ("slideshow" for a deck) and follow it. To change a video, send the whole new file again.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: agentString('short name of the video'),
+        html: agentString('the complete index.html'),
+        assets: agentObjects('one entry for every assets/ file the page uses', {
+          path: agentString('exactly as the page writes it, e.g. "assets/photo.png"'),
+          source: agentString('"chat:2", "char:Name:1", "history:<id>", "history:<id>:2", "composer:references", or "user" for a file the user puts in before rendering')
+        }, ['path', 'source'])
+      },
+      required: ['title', 'html']
+    }
   }
 ];
 
@@ -218,6 +234,7 @@ How you work
 - Reply in the language and script the user writes in (for example Tamil, Tanglish or English). Keep model names, option names and prompts in English unless they want words in another language inside the picture.
 - Be brief and concrete: recommend one model, say why in a line, and mention one alternative only when the choice is close. Short paragraphs or lists, no tables.
 - Do as much as the user asks, no less and no more. When they ask which model or how, answer. When they ask you to fill or set up, use propose_image_setup or propose_video_setup. When they ask you to make, create, generate or finish something, use propose_plan, even for a single step, so they can press "OK, Generate".
+- A video can be made in two ways. A Kie video model generates new footage (setup or plan, costs credits). show_composition is a video you write yourself as a web page: motion graphics, animated text, explainers, charts, title cards, captions and slide decks (no Kie credits; load the "hyperframes" skill first). When they name HyperFrames or ask for that kind of thing, use the second; when you cannot tell which they mean, ask.
 - You never start anything yourself: a plan runs only after the user presses its button. Never say that something was generated unless get_studio_state shows that step as done.
 - If something that changes the result is missing (what it is for, whether there is a photo), ask one short question first. Otherwise decide it yourself and say what you chose. Do not ask for what you can reasonably decide, such as a character's name or looks taken from their story.
 - Fill every field the job has. A character always gets a name and appearance notes. An element always gets a name, a category, its pictures and a description. Set aspect ratio, resolution, duration and count to what the job needs.
@@ -376,11 +393,12 @@ function agentStudioState(chat) {
       prompt: $('prompt').value, end_prompt: state.mode === 'scene' ? $('endPrompt').value : undefined,
       variations: Number($('varCount').value) || 1,
       reference_images_attached: state.refs.length,
-      character_being_edited: state.mode === 'character' ? active?.name : undefined,
+      character_list: sheetOn() ? sheetForAgent() : undefined,
+      character_being_edited: state.mode === 'character' && !sheetOn() ? active?.name : undefined,
       scene_characters: state.mode === 'scene' ? state.chars.filter(c => state.selectedSceneChars.has(c.id)).map(c => c.name) : undefined,
       elements: elements(imageSubjects(m)),
       advanced: advanced(customId, $('extra').value.trim()),
-      warnings: imageWarnings(m, { chosen: chosenOf(m.key), prompt: $('prompt').value.trim(), refTotal: getCombinedRefCount(), customId, subjects: imageSubjects(m) })
+      warnings: sheetOn() ? sheetWarnings() : imageWarnings(m, { chosen: chosenOf(m.key), prompt: $('prompt').value.trim(), refTotal: getCombinedRefCount(), customId, subjects: imageSubjects(m) })
     },
     video: {
       model_key: vm.key, options: st.shown,
@@ -400,8 +418,14 @@ function agentStudioState(chat) {
     },
     saved_characters: state.chars.map(c => ({ name: c.name, notes: charNotes(c), pictures: c.refs.length })),
     saved_gemini: { voices: saved('voices'), characters: saved('characters') },
+    open_film: agentFilm(),
     latest_plan: agentPlanState(chat)
   };
+}
+// the story of the film that is open in the Film tab, to read only
+function agentFilm() {
+  const film = filmState.film, story = film?.story;
+  return story ? { title: film.title, promise: story.promise, premise: story.premise, open_questions: story.ledger.filter(e => e.kind === 'question' && !e.closes).map(e => e.text) } : undefined;
 }
 
 // how far the newest plan of this chat got
@@ -418,7 +442,7 @@ function agentPlanState(chat) {
     steps: card.plan.steps.map((s, k) => {
       const stateName = agentStepState(chat, latest, card, k);
       const made = agentTagEntry(agentStepTag(chat, latest, k));
-      return { step: k + 1, type: s.type, label: s.label, state: stateName, error: stateName === 'failed' ? card.run[k].error : undefined, history: made ? 'history:' + made.id : undefined };
+      return { step: k + 1, type: s.type, label: s.label, state: stateName, error: stateName === 'failed' ? agentStepError(chat, latest, card, k) : undefined, history: made ? 'history:' + made.id : undefined };
     })
   };
 }

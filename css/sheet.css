@@ -1,0 +1,86 @@
+/* =========================
+   MANY CHARACTERS (js/10b, 10c)
+   ========================= */
+.sheet-switch { display: inline-flex; background: var(--panel); border: 1px solid var(--line); padding: 2px; border-radius: 9px; gap: 2px; }
+.sheet-switch button { border: 0; background: transparent; color: var(--muted); padding: 3px 11px; border-radius: 7px; font-size: 12px; font-weight: 600; }
+.sheet-switch button.on { background: var(--acc-soft); color: var(--acc); }
+[data-theme="dark"] .sheet-switch button.on { color: #a5a8ff; }
+
+.char-one { display: contents; }
+.char-many { display: flex; flex-direction: column; gap: 10px; }
+.char-many [inert] { opacity: .5; }
+
+.sheet-box { display: flex; flex-direction: column; gap: 6px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); }
+.sheet-box label { font-size: 12px; color: var(--ink-2); }
+
+/* one character */
+.sheet-rows { display: flex; flex-direction: column; gap: 8px; }
+.sheet-row { display: flex; flex-direction: column; gap: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); min-width: 0; }
+.sheet-row-head { display: flex; align-items: center; gap: 6px; }
+.sheet-row-head .sheet-name { flex: 1; min-width: 0; font-weight: 600; }
+.sheet-del { font-size: 15px; padding: 3px 9px; }
+/* width 0 + min-width 100%: with field-sizing a long word would else widen the page */
+.sheet-notes, .sheet-pose-texts textarea { width: 0; min-width: 100%; height: auto; min-block-size: calc(2lh + 18px); max-block-size: 12lh; field-sizing: content; font-size: 12.5px; }
+.sheet-notes-tools { display: inline-flex; gap: 4px; margin-left: auto; }
+.sheet-hint { overflow-wrap: anywhere; }
+.sheet-hint:empty { display: none; }
+
+.sheet-photos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sheet-thumbs { display: contents; }
+.sheet-thumb { position: relative; width: 44px; height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); }
+.sheet-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; display: block; }
+.sheet-thumb-x { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; padding: 0; border-radius: 50%; line-height: 1; background: var(--surface-2); }
+.sheet-upload { border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-weight: 500; }
+.sheet-upload:focus-within { border-color: var(--acc); }
+
+/* its pictures */
+.sheet-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 7px; }
+.sheet-pics:empty, .sheet-news:empty { display: none; }
+.sheet-pic { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; text-align: center; }
+.sheet-pic-frame { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.sheet-pic-frame img { grid-area: 1 / 1; width: 100%; height: 100%; object-fit: cover; min-height: 0; font-size: 10px; font-weight: 400; }
+.sheet-pic-frame .spinner { grid-area: 1 / 1; z-index: 1; }
+.sheet-pic.waiting img { opacity: .35; }
+.sheet-pic.waiting .sheet-pic-frame, .sheet-pic.idle .sheet-pic-frame { border-color: var(--acc); }
+.sheet-pic.failed .sheet-pic-frame { border-color: var(--danger); color: var(--danger); }
+.sheet-pic.unknown .sheet-pic-frame { border-color: var(--warn); color: var(--warn); }
+.sheet-pic-mark { font-size: 18px; font-weight: 700; }
+.sheet-pic.todo .sheet-pic-mark { color: var(--muted); }
+.sheet-pic-name { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet-pic-state { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.sheet-good { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+.sheet-others { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; }
+.sheet-other { width: 28px; height: 28px; padding: 0; overflow: hidden; border-radius: 6px; }
+.sheet-other img { width: 100%; height: 100%; object-fit: cover; }
+.sheet-other.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
+
+.sheet-news { display: flex; flex-direction: column; gap: 6px; }
+.sheet-line { font-size: 12px; line-height: 1.45; color: var(--warn); overflow-wrap: anywhere; }
+.sheet-line.quiet { color: var(--muted); }
+.sheet-unknown { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.sheet-unknown .input-group { width: 100%; }
+
+/* below the rows */
+.sheet-ticks { display: flex; flex-wrap: wrap; gap: 6px; }
+.sheet-ticks label { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 12.5px; cursor: pointer; overflow-wrap: anywhere; }
+.sheet-pose-texts { display: flex; flex-direction: column; gap: 10px; }
+.sheet-pose-texts b { font-size: 12px; }
+.sheet-stop-first { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; cursor: pointer; }
+.sheet-stop-first input { margin-top: 3px; }
+.sheet-uses { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--acc); border-radius: 9px; background: var(--panel); font-size: 12px; overflow-wrap: anywhere; }
+.sheet-why { padding: 8px 10px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); font-size: 12px; overflow-wrap: anywhere; }
+
+/* the bar at the bottom */
+.sheet-cost { font-size: 12px; min-block-size: 2lh; }   /* the balance comes later and must not move the button */
+.sheet-cost span { display: block; }
+.btn-generate.sheet-go { min-width: 0; }
+.btn-generate.sheet-go .kbd { display: none; }
+.btn-generate.sheet-go #goLabel { overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 980px) {
+  .sheet-row input[type="text"], .sheet-notes, .sheet-box textarea, .sheet-pose-texts input, .sheet-pose-texts textarea { font-size: 16px; }   /* a smaller font makes phones zoom in */
+  .sheet-row .btn-xs, .char-many > .row .btn-xs, .sheet-uses .btn-xs { padding: 7px 10px; font-size: 12.5px; }
+  .sheet-switch button { padding: 7px 14px; }
+  .sheet-thumb { width: 52px; height: 52px; }
+  .sheet-other { width: 38px; height: 38px; }
+}

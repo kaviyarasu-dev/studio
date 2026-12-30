@@ -128,8 +128,9 @@ async function updateStorageStats() {
       else { imgB += sz; imgC++; }
     }
     const totMb = ((imgB + vidB + audB) / (1024 * 1024)).toFixed(2);
+    const kept = await navigator.storage?.persisted?.().catch(() => false);
     const vCount = (typeof vidState !== 'undefined' && vidState.hist) ? vidState.hist.length : 0;
-    $('storageStats').textContent = `IndexedDB v2 · ${state.chars.length} chars · ${state.hist.length} image jobs · ${vCount} video/audio jobs · Total ${totMb} MB (${(folderB / (1024 * 1024)).toFixed(2)} MB in the folder)`;
+    $('storageStats').textContent = `IndexedDB v2 · ${state.chars.length} chars · ${state.hist.length} image jobs · ${vCount} video/audio jobs · Total ${totMb} MB (${(folderB / (1024 * 1024)).toFixed(2)} MB in the folder) · ${kept ? 'The browser keeps this until you clear its data' : 'The browser may delete this when space runs low'}`;
     if ($('statImgMb')) {
       $('statImgMb').textContent = `${(imgB / (1024 * 1024)).toFixed(2)} MB`;
       $('statImgCnt').textContent = `${imgC} saved`;

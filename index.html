@@ -6,12 +6,14 @@
 <meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kie Studio v9 — Image & Video Studio</title>
-<link rel="stylesheet" href="css/base.css?v=11">
-<link rel="stylesheet" href="css/layout.css?v=11">
-<link rel="stylesheet" href="css/gallery.css?v=11">
-<link rel="stylesheet" href="css/modals.css?v=11">
-<link rel="stylesheet" href="css/video.css?v=11">
-<link rel="stylesheet" href="css/agent.css?v=11">
+<link rel="stylesheet" href="css/base.css?v=24">
+<link rel="stylesheet" href="css/layout.css?v=24">
+<link rel="stylesheet" href="css/gallery.css?v=24">
+<link rel="stylesheet" href="css/modals.css?v=24">
+<link rel="stylesheet" href="css/video.css?v=24">
+<link rel="stylesheet" href="css/agent.css?v=24">
+<link rel="stylesheet" href="css/sheet.css?v=24">
+<link rel="stylesheet" href="css/film.css?v=24">
 </head>
 <body>
 <div class="app-shell">
@@ -26,8 +28,9 @@
         <span class="pill acc">v9</span>
       </div>
       <div class="studio-switch" role="tablist" aria-label="Studio selector">
-        <button type="button" class="studio-btn on" data-studio="image">🖼 Image Studio</button>
-        <button type="button" class="studio-btn" data-studio="video">🎬 Video Studio</button>
+        <button type="button" class="studio-btn on" data-studio="image">🖼 Image<span class="studio-word"> Studio</span></button>
+        <button type="button" class="studio-btn" data-studio="video">🎬 Video<span class="studio-word"> Studio</span></button>
+        <button type="button" class="studio-btn" data-studio="film">🎞 Film</button>
       </div>
     </div>
 
@@ -81,7 +84,10 @@
         <div>
           <div class="block-label">
             <span class="block-title">Model</span>
-            <span id="activeModelCatLabel" class="muted"></span>
+            <span class="row" style="gap:8px">
+              <span id="activeModelCatLabel" class="muted"></span>
+              <button type="button" id="clearComposerBtn" class="btn-ghost btn-xs" title="Empty the prompts, files and advanced fields. The model and its options stay.">Clear composer</button>
+            </span>
           </div>
           <button type="button" id="openModelPickerBtn" class="model-trigger">
             <div class="model-trigger-top">
@@ -102,11 +108,17 @@
         <div id="charPanel" class="sub-card" hidden>
           <div class="block-label" style="margin:0">
             <span class="block-title">Character Sheet</span>
-            <div class="row" style="gap:5px">
-              <button type="button" id="newCharBtn" class="btn-xs">+ New</button>
-              <button type="button" id="saveCharMetaBtn" class="btn-soft btn-xs">Save Info</button>
-              <button type="button" id="delCharBtn" class="btn-danger btn-xs">Delete</button>
+            <div class="sheet-switch" role="group" aria-label="One character or many">
+              <button type="button" id="charOneBtn" class="on" aria-pressed="true">One</button>
+              <button type="button" id="charManyBtn" aria-pressed="false">Many</button>
             </div>
+          </div>
+
+          <div id="charOne" class="char-one">
+          <div class="row" style="gap:5px;justify-content:flex-end">
+            <button type="button" id="newCharBtn" class="btn-xs">+ New</button>
+            <button type="button" id="saveCharMetaBtn" class="btn-soft btn-xs">Save Info</button>
+            <button type="button" id="delCharBtn" class="btn-danger btn-xs">Delete</button>
           </div>
 
           <div class="char-select-row">
@@ -143,6 +155,44 @@
             <div id="charRefsGrid" class="thumb-strip"></div>
             <div id="charRefsEmpty" class="muted" hidden>No refs yet. Upload above or generate below to auto-save into this character.</div>
           </div>
+          </div>
+
+          <!-- MANY CHARACTERS: the list is drawn by js/10c-sheet-ui.js -->
+          <div id="charMany" class="char-many" hidden>
+            <div class="row" style="gap:5px">
+              <button type="button" id="sheetPasteBtn" class="btn-soft btn-xs">Paste a list</button>
+              <button type="button" id="sheetStoryBtn" class="btn-ai btn-xs">✨ From a story</button>
+              <button type="button" id="sheetAddBtn" class="btn-xs">+ Row</button>
+              <button type="button" id="sheetNewBtn" class="btn-danger btn-xs" style="margin-left:auto">New list</button>
+            </div>
+            <div id="sheetBox" class="sheet-box" hidden>
+              <label id="sheetBoxLabel" for="sheetBoxText"></label>
+              <textarea id="sheetBoxText" rows="5"></textarea>
+              <div class="row" style="gap:5px">
+                <button type="button" id="sheetBoxGo" class="btn-primary btn-sm"></button>
+                <button type="button" id="sheetBoxClose" class="btn-sm">Close</button>
+              </div>
+            </div>
+            <div id="sheetRows" class="sheet-rows"></div>
+            <div>
+              <div class="row-between" style="margin-bottom:6px">
+                <span class="block-title">Pictures of each</span>
+                <button type="button" id="sheetPoseAdd" class="btn-xs">+ Own</button>
+              </div>
+              <div id="sheetPoseTicks" class="sheet-ticks"></div>
+            </div>
+            <details id="sheetPoseBox" class="adv-box">
+              <summary><span>What each picture shows</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><path d="M6 9l6 6 6-6"/></svg></summary>
+              <div id="sheetPoseTexts" class="sheet-pose-texts"></div>
+            </details>
+            <label class="sheet-stop-first"><input type="checkbox" id="sheetStopFirst"> <span>Stop after the first picture, so I can check the faces</span></label>
+            <div id="sheetUses" class="sheet-uses" hidden>
+              <span id="sheetUsesText"></span>
+              <button type="button" id="sheetUseComposer" class="btn-soft btn-xs">Use what is in the composer now</button>
+            </div>
+            <div id="sheetWhy" class="sheet-why" role="status" hidden></div>
+            <div class="muted">Everything below is used for every picture. Paint Mask and Markup belong to one single picture, so they are left out here.</div>
+          </div>
         </div>
 
         <!-- 2B. SCENE MULTI-CHARACTER PANEL -->
@@ -168,6 +218,11 @@
           <div class="prompt-box">
             <textarea id="prompt" rows="4" placeholder="Describe the image to generate or edit…"></textarea>
             <span id="promptCounter" class="prompt-foot mono">0 chars</span>
+          </div>
+          <div id="sheetStyles" class="row" style="gap:5px;margin-top:6px" hidden>
+            <span class="muted">Style:</span>
+            <button type="button" class="btn-xs" data-sheet-style="photo">Photoreal</button>
+            <button type="button" class="btn-xs" data-sheet-style="anime">Anime</button>
           </div>
         </div>
 
@@ -265,7 +320,9 @@
           </button>
 
           <button type="button" id="cancelPollBtn" class="btn-danger" style="height:40px" hidden>Stop</button>
+          <button type="button" id="sheetStopBtn" class="btn-danger" style="height:40px" hidden>Stop</button>
         </div>
+        <div id="sheetCost" class="sheet-cost muted" hidden><span id="sheetCostText"></span> <span id="sheetBalance"></span></div>
       </div>
     </aside>
 
@@ -336,7 +393,10 @@
         <div>
           <div class="block-label">
             <span class="block-title">Video / Audio Model</span>
-            <span id="vidActiveCatLabel" class="muted"></span>
+            <span class="row" style="gap:8px">
+              <span id="vidActiveCatLabel" class="muted"></span>
+              <button type="button" id="vidClearComposerBtn" class="btn-ghost btn-xs" title="Empty the prompts, files and advanced fields. The model and its options stay.">Clear composer</button>
+            </span>
           </div>
           <button type="button" id="vidOpenModelPickerBtn" class="model-trigger">
             <div class="model-trigger-top">
@@ -556,11 +616,46 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:28px;height:28px"><rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 15 12 10 15 10 9"/></svg>
           </div>
           <h2 id="vidEmptyTitle">Ready for Video &amp; Audio</h2>
-          <p id="vidEmptyDesc">Choose from 40 active Kie.ai Video, Avatar, Upscale &amp; Seed Audio 1.5 models (<span class="kbd">⌘K</span>), upload media or pull images directly from Image Studio &amp; Saved Characters, and press <span class="kbd">⌘↵</span>.</p>
+          <p id="vidEmptyDesc">Choose from 40 active Kie.ai Video, Avatar, Upscale &amp; voice, music and audio models (<span class="kbd">⌘K</span>), upload media or pull images directly from Image Studio &amp; Saved Characters, and press <span class="kbd">⌘↵</span>.</p>
         </div>
       </div>
     </main>
   </div>
+
+  <!-- FILM: drawn by js/22-film-ui.js -->
+  <section id="filmWorkspace" class="film" aria-label="Film" hidden>
+    <div class="film-bar">
+      <select id="filmPicker" aria-label="Open film" hidden></select>
+      <button type="button" id="filmNewBtn" class="btn-primary btn-sm" disabled>+ New film</button>
+      <button type="button" id="filmFolderBtn" class="btn-sm" hidden>Open from the folder</button>
+      <button type="button" id="filmDeleteBtn" class="btn-danger btn-sm" hidden>Delete</button>
+      <span id="filmSaved" class="film-saved muted"></span>
+      <details id="filmMissing" class="film-missing" hidden></details>
+    </div>
+    <!-- Claude in the Film tab: js/21-film-claude.js -->
+    <div id="filmClaudeBar" class="film-claude" hidden>
+      <span class="film-claude-pick"><span>✨ Claude</span>
+        <select id="filmModel" aria-label="Claude model for films"></select>
+        <select id="filmEffort" aria-label="Claude effort for films"></select></span>
+      <span id="filmCost" class="muted"></span>
+      <div id="filmWorkRow" class="film-work" hidden>
+        <progress id="filmWorkBar" aria-labelledby="filmWorkText"></progress>
+        <span id="filmWorkText"></span>
+        <button type="button" id="filmStopBtn" class="btn-sm">Stop</button>
+      </div>
+      <div id="filmUndoRow" class="film-work" hidden>
+        <span id="filmUndoText"></span>
+        <button type="button" id="filmUndoBtn" class="btn-sm">Undo</button>
+      </div>
+    </div>
+    <div id="filmFolderList" class="film-folder" hidden></div>
+    <div id="filmBody" class="film-body"></div>
+    <p id="filmSay" class="film-unseen" role="status"></p>
+    <datalist id="filmLanguages"></datalist>
+    <datalist id="filmFramings"></datalist>
+    <datalist id="filmCameras"></datalist>
+    <datalist id="filmChars"></datalist>
+  </section>
 </div>
 
 <!-- =========================
@@ -1146,37 +1241,53 @@
 
 <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-<script src="js/01-core.js?v=11"></script>
-<script src="js/02-image-models.js?v=11"></script>
-<script src="js/03-storage.js?v=11"></script>
-<script src="js/03b-folder.js?v=11"></script>
-<script src="js/04-zip.js?v=11"></script>
-<script src="js/04b-media.js?v=11"></script>
-<script src="js/05-state-ui.js?v=11"></script>
-<script src="js/06-api.js?v=11"></script>
-<script src="js/06-enhance-rules.js?v=11"></script>
-<script src="js/06-enhance.js?v=11"></script>
-<script src="js/06-crew.js?v=11"></script>
-<script src="js/07-image-composer.js?v=11"></script>
-<script src="js/08-image-tools.js?v=11"></script>
-<script src="js/09-image-gallery.js?v=11"></script>
-<script src="js/10-image-events.js?v=11"></script>
-<script src="js/11-video-models.js?v=11"></script>
-<script src="js/12-model-engine.js?v=11"></script>
-<script src="js/12b-subjects.js?v=11"></script>
-<script src="js/13-jobs.js?v=11"></script>
-<script src="js/14-video-studio.js?v=11"></script>
-<script src="js/14b-omni.js?v=11"></script>
-<script src="js/15-video-gallery.js?v=11"></script>
-<script src="js/16-app.js?v=11"></script>
-<script src="js/17-agent-guide.js?v=11"></script>
-<script src="js/17b-agent-skill-library.js?v=11"></script>
-<script src="js/18-agent-tools.js?v=11"></script>
-<script src="js/18b-agent-skills.js?v=11"></script>
-<script src="js/18c-agent-skills-ui.js?v=11"></script>
-<script src="js/18d-agent-setup.js?v=11"></script>
-<script src="js/18e-agent-run.js?v=11"></script>
-<script src="js/19-agent-chat.js?v=11"></script>
+<script src="js/01-core.js?v=24"></script>
+<script src="js/02-image-models.js?v=24"></script>
+<script src="js/03-storage.js?v=24"></script>
+<script src="js/03b-folder.js?v=24"></script>
+<script src="js/04-zip.js?v=24"></script>
+<script src="js/04b-media.js?v=24"></script>
+<script src="js/05-state-ui.js?v=24"></script>
+<script src="js/06-api.js?v=24"></script>
+<script src="js/06-enhance-rules.js?v=24"></script>
+<script src="js/06-enhance.js?v=24"></script>
+<script src="js/06-crew.js?v=24"></script>
+<script src="js/07-image-composer.js?v=24"></script>
+<script src="js/08-image-tools.js?v=24"></script>
+<script src="js/09-image-gallery.js?v=24"></script>
+<script src="js/10-image-events.js?v=24"></script>
+<script src="js/10b-sheet-list.js?v=24"></script>
+<script src="js/10c-sheet-ui.js?v=24"></script>
+<script src="js/11-video-models.js?v=24"></script>
+<script src="js/12-model-engine.js?v=24"></script>
+<script src="js/12b-subjects.js?v=24"></script>
+<script src="js/13-jobs.js?v=24"></script>
+<script src="js/14-video-studio.js?v=24"></script>
+<script src="js/14b-omni.js?v=24"></script>
+<script src="js/15-video-gallery.js?v=24"></script>
+<script src="js/15b-drafts.js?v=24"></script>
+<script src="js/16-app.js?v=24"></script>
+<script src="js/17-agent-guide.js?v=24"></script>
+<script src="js/17b-agent-skill-library.js?v=24"></script>
+<script src="js/17c-agent-skills-hyperframes.js?v=24"></script>
+<script src="js/17d-agent-skills-craft.js?v=24"></script>
+<script src="js/18-agent-tools.js?v=24"></script>
+<script src="js/18b-agent-skills.js?v=24"></script>
+<script src="js/18c-agent-skills-ui.js?v=24"></script>
+<script src="js/18d-agent-setup.js?v=24"></script>
+<script src="js/18e-agent-run.js?v=24"></script>
+<script src="js/18f-agent-composition.js?v=24"></script>
+<script src="js/19-agent-chat.js?v=24"></script>
+<script src="js/20-film-data.js?v=24"></script>
+<script src="js/21-film-claude.js?v=24"></script>
+<script src="js/23-film-story.js?v=24"></script>
+<script src="js/24-film-takes.js?v=24"></script>
+<script src="js/25-film-clips.js?v=24"></script>
+<script src="js/26-film-play.js?v=24"></script>
+<script src="js/27-film-checks.js?v=24"></script>
+<script src="js/28-film-voice.js?v=24"></script>
+<script src="js/29-film-music.js?v=24"></script>
+<script src="js/22-film-ui.js?v=24"></script>
 </body>
 </html>
  

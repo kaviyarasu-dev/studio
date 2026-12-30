@@ -21,13 +21,16 @@ const state = {
   modelKey: 'nb3',
   chosenByModel: {},
   subjectsByModel: {},   // elements (@name) per model
+  maskLinks: {},         // link of a painted mask -> when it was uploaded
   mode: 'simple',
+  charMany: false,       // Character Sheet: false = One, true = Many (the list, see 10b)
   activeCharId: '',
   selectedSceneChars: new Set(),
   selectedHistIds: new Set(),
   refs: [],              // [{ blobId, remoteUrl, uploadedAt, name }]
   chars: [],
   hist: [],
+  dataRead: false,       // chars and hist have been read from storage
   pollingAbort: false,
   pinnedModels: loadPinnedModels(),
   pickerCat: 'all',
@@ -58,13 +61,14 @@ function readStored(name) {
   try { return JSON.parse(raw) || ''; } catch { return raw || ''; }
 }
 
-// `use` is 'agent' (the chat) or 'enhance' (Enhance and Check crew); each keeps its own choice
+// `use` is 'agent' (the chat), 'enhance' (Enhance and Check crew) or 'film'; each keeps its own choice
+const CLAUDE_START = { film: { model: 'claude-opus-5-6', effort: 'high' } };   // until the user picks; else the first model, medium
 function claudeChoice(use) {
   const model = claudePicked[use + '_model'] || readStored(`kie_${use}_model`);
   const effort = claudePicked[use + '_effort'] || readStored(`kie_${use}_effort`);
   return {
-    model: CLAUDE_MODELS.find(m => m.id === model) || CLAUDE_MODELS[0],
-    effort: CLAUDE_EFFORTS.includes(effort) ? effort : 'medium'
+    model: CLAUDE_MODELS.find(m => m.id === model) || CLAUDE_MODELS.find(m => m.id === CLAUDE_START[use]?.model) || CLAUDE_MODELS[0],
+    effort: CLAUDE_EFFORTS.includes(effort) ? effort : CLAUDE_START[use]?.effort || 'medium'
   };
 }
 

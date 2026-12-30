@@ -43,8 +43,8 @@ function clearImageOverrides() {
   $('payloadPreview').hidden = true;
 }
 
-function readExtra(id) {
-  const raw = $(id).value.trim();
+const readExtra = id => parseExtra($(id).value.trim());
+function parseExtra(raw) {
   if (!raw) return {};
   const value = JSON.parse(raw);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Extra JSON must be an object like {"key": value}.');
@@ -203,6 +203,7 @@ function collectOptions() {
 }
 
 function getCombinedRefCount() {
+  if (sheetOn()) return sheetMostRefs();
   let cRefs = 0;
   if (state.mode === 'character') {
     const ch = state.chars.find(c => c.id === state.activeCharId);
@@ -234,12 +235,14 @@ function validateLive() {
   $('refsSection').hidden = m.maxRefs === 0 && !customId;
   $('promptLabel').textContent = noPrompt
     ? 'Prompt (not used by this model)'
-    : (m.promptLabel || (m.promptRequired === false ? 'Prompt (optional)' : (state.mode === 'scene' ? 'Start Frame Prompt' : 'Prompt')));
+    : (m.promptLabel || (sheetOn() ? 'Prompt for every picture (optional)' : m.promptRequired === false ? 'Prompt (optional)' : (state.mode === 'scene' ? 'Start Frame Prompt' : 'Prompt')));
 
-  const warns = imageWarnings(m, { chosen: chosenOf(), prompt: noPrompt ? '' : $('prompt').value.trim(), refTotal, customId, subjects: imageSubjects(m) });
+  const warns = sheetOn() ? sheetWarnings() : imageWarnings(m, { chosen: chosenOf(), prompt: noPrompt ? '' : $('prompt').value.trim(), refTotal, customId, subjects: imageSubjects(m) });
   $('modelWarn').textContent = warns.join(' · ');
   $('modelWarnBox').hidden = warns.length === 0;
   updateLimitsUI();
+  sheetPaintFooter();
+  draftSoon();
   return warns;
 }
 
@@ -264,17 +267,38 @@ function setMode(mode) {
   $('charPanel').hidden = mode !== 'character';
   $('sceneCharPanel').hidden = mode !== 'scene';
   $('endPromptWrap').hidden = mode !== 'scene';
-  $('prompt').placeholder = {
+  if (mode === 'character') renderCharManagePanel();
+  if (mode === 'scene') renderSceneCharPicker();
+  setCharMany(state.charMany);
+}
+
+// Character Sheet: one character, or a list of them
+function setCharMany(on) {
+  state.charMany = on;
+  $('charOne').hidden = on;
+  $('charMany').hidden = !on;
+  for (const [id, mine] of [['charOneBtn', !on], ['charManyBtn', on]]) {
+    $(id).classList.toggle('on', mine);
+    $(id).setAttribute('aria-pressed', mine);
+  }
+  $('sheetStyles').hidden = !sheetOn();
+  $('prompt').placeholder = sheetOn() ? 'Style, light and background for every picture. What each picture shows is written above.' : {
     simple: 'Describe the image to generate or edit…',
     character: 'Describe the pose, outfit, or angle to generate & save into this character sheet…',
     scene: 'Start frame: environment, action, lighting, camera angle…'
-  }[mode];
-  if (mode === 'character') renderCharManagePanel();
-  if (mode === 'scene') renderSceneCharPicker();
+  }[state.mode];
+  if (sheetOn()) sheetRender();
+  syncGoButtons();
   validateLive();
 }
 
-async function renderCharManagePanel() {
+let charShown = { id: '', name: '', desc: '' };   // what the panel last wrote into its two boxes
+const charTextUnsaved = () => $('charName').value !== charShown.name || $('charDesc').value !== charShown.desc;
+let charRenderToken = 0;
+
+// `keepText`: a redraw the user did not ask for must not wipe a name or notes they have not saved
+async function renderCharManagePanel({ keepText = false } = {}) {
+  const token = ++charRenderToken;
   const sel = $('charManageSelect');
   sel.innerHTML = '<option value="">+ Create New Character</option>';
   for (const c of state.chars) sel.add(new Option(`${c.name} (${c.refs.length} refs)`, c.id));
@@ -282,8 +306,11 @@ async function renderCharManagePanel() {
   const ch = state.chars.find(c => c.id === state.activeCharId);
   dropOtherCharacterNotes();
   paintCharLook();
-  $('charName').value = ch ? ch.name : '';
-  $('charDesc').value = ch ? ch.desc : '';
+  if (!(keepText && charShown.id === state.activeCharId && charTextUnsaved())) {
+    $('charName').value = ch ? ch.name : '';
+    $('charDesc').value = ch ? ch.desc : '';
+    charShown = { id: state.activeCharId, name: $('charName').value, desc: $('charDesc').value };
+  }
   $('delCharBtn').disabled = !ch;
   $('charRefCount').textContent = ch ? ch.refs.length : 0;
 
@@ -298,6 +325,7 @@ async function renderCharManagePanel() {
   for (let i = 0; i < ch.refs.length; i++) {
     const r = ch.refs[i];
     const src = (await getBlobObjectUrl(r.blobId)) || r.remoteUrl;
+    if (token !== charRenderToken) return;   // a newer render has started
     const div = document.createElement('div');
     div.className = 'thumb-item';
     div.innerHTML = `
@@ -488,9 +516,13 @@ async function checkFiles(items, types, maxMB, label, modelName) {
 }
 
 async function saveImageResult(job, results) {
-  const outputs = [];
-  for (const r of results) outputs.push({ ...(await cacheGeneratedOutput(r.url, job.entry.modelKey)), taskId: r.taskId, ...(r.layer && { layer: r.layer }) });
-  const entry = { id: job.id.replace(/^job/, 'hist'), createdAt: job.createdAt, ...job.entry, outputs };
+  const id = job.id.replace(/^job/, 'hist');
+  // saved already: the page closed just before the job was crossed off
+  let entry = state.hist.find(h => h.id === id);
+  if (!entry) {
+    entry = { id, createdAt: job.createdAt, ...job.entry, outputs: [] };
+    for (const r of results) entry.outputs.push({ ...(await cacheGeneratedOutput(r.url, job.entry.modelKey)), taskId: r.taskId, ...(r.layer && { layer: r.layer }) });
+  }
 
   if (job.startHistId) {
     const start = state.hist.find(h => h.id === job.startHistId);
@@ -504,32 +536,52 @@ async function saveImageResult(job, results) {
   state.hist = [entry, ...state.hist.filter(h => h.id !== entry.id)].sort((a, b) => b.createdAt - a.createdAt);
   if (entry.agentStep) agentOnResult(entry);
 
-  if (job.charId && outputs[0]) {
+  const made = entry.outputs[0];
+  if (job.charId && made) {
     let ch = state.chars.find(c => c.id === job.charId);
     if (!ch && job.newChar) {
       ch = { ...job.newChar, refs: [], createdAt: Date.now() };
       state.chars.unshift(ch);
-      state.activeCharId = ch.id;
+      openNewCharacter(ch);
     }
-    if (ch) {
-      ch.refs.push({ blobId: outputs[0].blobId, remoteUrl: outputs[0].url, uploadedAt: Date.now(), name: 'char-gen.png' });
+    const ref = { blobId: made.blobId, remoteUrl: made.url, uploadedAt: Date.now(), name: 'char-gen.png', ...(entry.sheet && { sheet: entry.sheet }) };
+    if (ch && !ch.refs.some(r => itemKey(r) === itemKey(ref) || (ref.sheet && r.sheet === ref.sheet))) {
+      if (ref.sheet) sheetPlaceRef(ch, ref);
+      else ch.refs.push(ref);
       await dbPut('characters', ch);
-      await renderCharManagePanel();
     }
+    if (ch) await renderCharManagePanel({ keepText: true });
   }
+  if (entry.sheet) sheetOnResult(entry);   // after the character has it: another open tab reads it then
   await renderHistory();
   await updateStorageStats();
   return entry;
 }
 
+// The panel moves on to a character that a generation has just made, unless the user is writing another
+// one by now. Notes changed since the press stay in the box, not saved yet.
+function openNewCharacter(ch) {
+  const name = $('charName').value.trim(), desc = $('charDesc').value.trim();
+  if (state.activeCharId || (name && name !== ch.name)) return;
+  state.activeCharId = ch.id;
+  if (!desc || desc === ch.desc) return;   // the redraw fills the boxes
+  $('charName').value = ch.name;
+  charShown = { id: ch.id, name: ch.name, desc: ch.desc };
+}
+
+// Suno lists its tracks as { id, audio_url, stream_audio_url, image_url, title, duration } under `data`
+const resultTracks = (parsed, data) => [parsed?.data, data?.response?.data].find(x => Array.isArray(x) && x.some(t => t?.audio_url)) || [];
+
 // What some models say about their files besides the links: where each layer sits (Seedream),
-// what each audio track holds (Seed Audio separation), and the extra last-frame image (HappyWan).
+// what each audio track holds (Seed Audio separation), the name and length of each music track (Suno),
+// and the extra last-frame image (HappyWan).
 function resultDetails(data) {
   const byUrl = {}, extra = [];
   let parsed = data?.resultJson;
   if (typeof parsed === 'string') {
     try { parsed = JSON.parse(parsed); } catch { parsed = null; }
   }
+  for (const t of resultTracks(parsed, data)) if (t?.audio_url) byUrl[t.audio_url] = { label: t.title || '', seconds: Number(t.duration) || 0, trackId: t.id || '' };
   const layers = parsed?.resultObject?.layers_data;
   if (Array.isArray(layers)) {
     const urls = extractResultUrls(data);
@@ -559,6 +611,9 @@ function extractResultUrls(data) {
   // Veo lists the file in the quality that was asked for under data.result_urls
   const best = onlyLinks([parsed?.data?.result_urls, data.response?.data?.result_urls].filter(Array.isArray).flat());
   if (best.length) return best;
+  // of a music track only the finished file: the stream is temporary and the image is a cover picture
+  const tracks = onlyLinks(resultTracks(parsed, data).map(t => t?.audio_url));
+  if (tracks.length) return tracks;
 
   const urls = [];
   const collect = obj => {
@@ -577,6 +632,45 @@ function extractResultUrls(data) {
 }
 
 
+// Makes the files of one request ready: converted where the model needs it, checked, and uploaded.
+// `refObjs` = [{ ref, onPersist }]. Returns the links, and the elements with links instead of files.
+async function prepareImageFiles(plan, refObjs, onStep = () => {}) {
+  const m = plan.model;
+  const queue = [];
+  for (const x of refObjs) {
+    const ref = plan.customId ? x.ref : await fitImage(x.ref, m.refTypes, m.refMaxMB);
+    queue.push(ref === x.ref ? x : { ref, onPersist: null });
+  }
+  if (!plan.customId) await checkFiles(queue.map(x => x.ref), m.refTypes, m.refMaxMB, 'Reference', m.name);
+  const urls = [];
+  for (let i = 0; i < queue.length; i++) {
+    onStep(`Preparing reference ${i + 1} / ${queue.length}…`);
+    urls.push(await ensureFreshRemoteUrl(queue[i].ref, queue[i].onPersist));
+  }
+  let elements = plan.subjects || [];
+  if (elements.length) {
+    onStep('Preparing elements…');
+    if (!plan.customId) {
+      elements = await Promise.all(elements.map(async s => ({ ...s, images: await fitImages(s.images, m.subjects.imageTypes, m.subjects.imageMB) })));
+      await checkSubjectFiles(m.subjects, elements, m.name);
+    }
+  }
+  return { urls, subjects: await subjectUrls(elements) };
+}
+
+// the record of a request, which also becomes its history entry
+const imageJob = (plan, promptText, modelId, count) => ({
+  id: uid('job'), studio: 'image', createdAt: Date.now(), taskIds: [], ready: [],
+  charId: plan.charId || '', newChar: plan.newChar || null, startHistId: plan.startHistId || '',
+  entry: {
+    modelKey: plan.model.key, modelId, modelName: plan.modelName,
+    category: plan.category, mode: plan.mode, variations: count > 1 ? count : 1,
+    prompt: promptText, endPrompt: plan.endPrompt || '',
+    options: plan.options, extraJson: plan.extraJson,
+    ...(plan.tag && { agentStep: plan.tag }), ...(plan.sheet && { sheet: plan.sheet })
+  }
+});
+
 // `plan` is everything read from the composer at the moment Generate was pressed
 async function runGenerationGroup(promptText, refObjs, plan, count = 1) {
   const m = plan.model;
@@ -592,46 +686,15 @@ async function runGenerationGroup(promptText, refObjs, plan, count = 1) {
   }, 1000);
 
   try {
-    const queue = [];
-    for (const x of refObjs) {
-      const ref = plan.customId ? x.ref : await fitImage(x.ref, m.refTypes, m.refMaxMB);
-      queue.push(ref === x.ref ? x : { ref, onPersist: null });
-    }
-    if (!plan.customId) await checkFiles(queue.map(x => x.ref), m.refTypes, m.refMaxMB, 'Reference', m.name);
-    const remoteUrls = [];
-    for (let i = 0; i < queue.length; i++) {
-      $('jobStatusText').textContent = `Preparing reference ${i + 1} / ${queue.length}…`;
-      remoteUrls.push(await ensureFreshRemoteUrl(queue[i].ref, queue[i].onPersist));
-    }
-    let elements = plan.subjects || [];
-    if (elements.length) {
-      $('jobStatusText').textContent = 'Preparing elements…';
-      if (!plan.customId) {
-        elements = await Promise.all(elements.map(async s => ({ ...s, images: await fitImages(s.images, m.subjects.imageTypes, m.subjects.imageMB) })));
-        await checkSubjectFiles(m.subjects, elements, m.name);
-      }
-    }
-    const subjects = await subjectUrls(elements);
+    const files = await prepareImageFiles(plan, refObjs, text => { $('jobStatusText').textContent = text; });
     if (state.pollingAbort) throw new Error('Stopped before the task was created.');
 
-    const payload = buildImageRequest(m, { ...plan, prompt: promptText, urls: remoteUrls, subjects });
+    const payload = buildImageRequest(m, { ...plan, prompt: promptText, ...files });
     $('jobStatusText').textContent = count > 1
       ? `Launching ${count} parallel variations on ${payload.model}…`
       : `Creating task on ${payload.model}…`;
 
-    const job = {
-      id: uid('job'), studio: 'image', createdAt: Date.now(), taskIds: [], ready: [],
-      charId: plan.charId || '', newChar: plan.newChar || null, startHistId: plan.startHistId || '',
-      entry: {
-        modelKey: m.key, modelId: payload.model, modelName: plan.modelName,
-        category: plan.category, mode: plan.mode, variations: count > 1 ? count : 1,
-        prompt: promptText, endPrompt: plan.endPrompt || '',
-        options: plan.options, extraJson: plan.extraJson,
-        ...(plan.tag && { agentStep: plan.tag })
-      }
-    };
-
-    const res = await runJob(job, {
+    const res = await runJob(imageJob(plan, promptText, payload.model, count), {
       body: payload,
       count,
       foreground: true,
