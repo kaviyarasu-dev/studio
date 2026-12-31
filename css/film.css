@@ -354,3 +354,12 @@
 .film-play-map { display: block; flex-shrink: 0; width: 100%; height: 30px; }
 .film-play-map rect { fill: var(--muted); opacity: .4; }
 .film-play-map rect.on { fill: var(--acc); opacity: 1; }
+
+/* the edit package (js/30) */
+.film-package { overflow-y: auto; }
+.film-package > * { flex-shrink: 0; }
+.film-package-list { max-height: 30dvh; margin: 0; padding-left: 18px; overflow-y: auto; font-size: 12.5px; overflow-wrap: anywhere; }
+.film-package-list:empty { display: none; }
+.film-package-status { font-size: 13px; overflow-wrap: anywhere; }
+.film-package progress { width: 100%; height: 8px; accent-color: var(--acc); }
+.film-package progress[hidden] { display: none; }

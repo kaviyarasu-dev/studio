@@ -220,9 +220,20 @@ Colour, mixing, transitions, titles, rendering the final film. Uploading to YouT
 
 ## Result (fill in at the end)
 
+Stage 1 and stage 2 built 2026-12-31. The user asked for stage 2 before trying stage 1 in an editor, to test everything at the end.
+
 - What was built, and where it differs from this plan:
-- Editors and versions tested, and what each one said:
-- Path field needed or not:
-- Frame rate used:
-- New `?v=` number:
-- Open points:
+  - Stage 1: "Edit package" on a scene and on the episode, the shared `media/` folder, XML, SRT, shot list, README with "what is new", the check list, the frame rate choice, the path field, `UNFINISHED.txt`, Stop.
+  - Stage 2: the whole film in one press (one package per episode, one frame rate, `film_<time>.txt` with the order), parts of about 20 minutes, the long `capcut/` sound files, the ZIP without a save folder, the warning that the pictures changed since a take.
+  - The code is in `js/30-film-package.js` (25 to 29 were taken).
+  - The `capcut/` files are a choice that is off at first, because the main editor is Resolve. They are mixed a minute at a time, not a scene at a time.
+  - The volume of music, effects and room tone is in the XML as a level; whether Resolve takes it is not known. Fades are only listed in the README (the `capcut/` files have them in the sound).
+  - A ZIP holds the whole film only up to 1.5 GB.
+  - Takes made before this have no record of their pictures, so a changed picture is not warned for them.
+  - Fixed after a check of stage 2: "what is new" of parts compares the whole episode (and says which part a shot went to); an export is remembered only when the whole package is out; the whole film can be exported from the list of episodes (series) and from an episode without shots; the CapCut steps say where to leave a gap; a part's README lists its own shots' warnings only.
+  - Not built: the free space check (a browser cannot read the free space of a chosen folder) and subtitles in a second language (a line has no field for a translation).
+- Editors and versions tested, and what each one said: none. **Not tested in an editor.**
+- Path field needed or not: built; which way works better is for the user's test.
+- Frame rate used: by default the one most seconds of clips have; the user can choose another.
+- New `?v=` number: 29
+- Open points: the test above with real clips. The MP4 reader was run on built files and on one MP4 of Windows, not on a clip of this user and not on HEVC. The ZIP was not unzipped by Windows or a phone; its sums are checked in the browser test.

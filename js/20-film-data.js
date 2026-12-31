@@ -41,6 +41,9 @@ const filmNew = (title = '', kind = 'single') => ({
   voices: {},             // voices of speakers who are not in the cast, by their name (filmKey)
   cast: [], places: [], props: [], episodeIds: [], story: null, claudeCost: 0,
   themes: [],             // music that every episode uses (filmNewSound)
+  // the edit package (30): the film's folder, the save folder on the editing computer, and every episode number
+  // and media file name ever given, so that none is given twice
+  folder: '', editPath: '', episodeCodes: [], mediaNames: [],
   twoRead: false   // asked once that two people read the script, before the first shots of a long film
 });
 // `voice`: { voice, stability, similarity, preset }, set when the person sounds different in this outfit (an age)
@@ -57,7 +60,10 @@ const filmNewEpisode = (filmId, title = '') => ({
   id: uid('ep'), filmId, rev: 0, updatedAt: 0, title, logline: '', targetSeconds: 0,
   script: { text: '', fileName: '' }, outline: null, advice: null, claude: { cost: 0, letters: 0 }, scenes: [], joins: {},
   audio: { music: [], effects: [] },   // the cues and the effects, which hang on shots
-  soundIdeas: null                     // what Claude proposed for them, until the user takes it
+  soundIdeas: null,                    // what Claude proposed for them, until the user takes it
+  // `code`: e01, given at the first edit package and kept; `codes`: scene and shot numbers ever given;
+  // `exports`: what the last package of each scene, or of the episode, held
+  code: '', codes: [], exports: {}
 });
 // `pages`: what Claude wrote for this scene, until the user takes it; `stale`: the text changed after the shots were written;
 // `writtenFor`: what the scene was when its text was written; `readSeconds`: how long the text took to read aloud
@@ -65,7 +71,7 @@ const filmNewScene = (title = '') => ({
   id: uid('scene'), title, text: '', placeId: '', light: '', time: '', summary: '', turn: '', sides: '', outfitOf: {}, shots: [], takes: [],
   voices: [],   // the takes of its lines, each with its `lineId`; here and not on the line, so that new shots lose no paid file
   castIds: [], wants: '', learns: '', tension: 5, extraSeconds: 0, beatId: '', stale: false, pages: null, writtenFor: '', readSeconds: 0,
-  played: false
+  played: false, code: ''
 });
 // what a page is written from, and whether that changed afterwards
 const filmSceneAsked = s => JSON.stringify([s.summary, s.wants, s.turn, s.learns, s.placeId, s.time, [...s.castIds].sort()]);
@@ -146,11 +152,11 @@ const filmCopyShot = shot => ({
   dialogue: shot.dialogue.map(d => ({ ...d, id: uid('line'), approvedTakeId: '' }))
 });
 const filmCopyScene = scene => ({
-  ...structuredClone(scene), id: uid('scene'), takes: [], voices: [],
+  ...structuredClone(scene), id: uid('scene'), code: '', takes: [], voices: [],
   shots: scene.shots.map(s => ({ ...filmCopyShot(s), joinNext: s.joinNext }))
 });
 const filmCopyEpisode = (episode, title) => ({
-  ...structuredClone(episode), id: uid('ep'), rev: 0, title, joins: {}, audio: { music: [], effects: [] }, soundIdeas: null, advice: null, scenes: episode.scenes.map(filmCopyScene)
+  ...structuredClone(episode), id: uid('ep'), rev: 0, title, joins: {}, audio: { music: [], effects: [] }, soundIdeas: null, advice: null, code: '', codes: [], exports: {}, scenes: episode.scenes.map(filmCopyScene)
 });
 
 /* ---- time ---- */
@@ -225,6 +231,24 @@ function filmMoveShot(scene, id, step) {
 }
 function filmRemoveShot(scene, id) {
   filmSetGroups(scene, filmGroups(scene).map(group => group.filter(s => s.id !== id)).filter(x => x.length));
+}
+// `change` moves or removes shots. The music keeps lying between its two shots: an end whose shot is gone moves in
+// to the next one of the cue that is left, and ends that changed places are turned round.
+function filmKeepCues(episode, change) {
+  const order = () => filmEpisodeShots(episode).map(s => s.id), before = order();
+  const held = episode.audio.music.map(cue => {
+    const a = before.indexOf(cue.fromShotId), b = before.indexOf(cue.toShotId);
+    return a < 0 ? [] : before.slice(a, Math.max(a, b) + 1);
+  });
+  change();
+  const after = order();
+  episode.audio.music.forEach((cue, i) => {
+    const left = held[i].filter(id => after.includes(id));
+    if (!left.length) return;
+    if (!after.includes(cue.fromShotId)) cue.fromShotId = left[0];
+    if (!after.includes(cue.toShotId)) cue.toShotId = left.at(-1);
+    if (held[i].length > 1 && after.indexOf(cue.fromShotId) > after.indexOf(cue.toShotId)) [cue.fromShotId, cue.toShotId] = [cue.toShotId, cue.fromShotId];
+  });
 }
 // after the shot `afterId`, or at the end; between two shots of one clip it becomes part of that clip
 function filmInsertShot(scene, shot, afterId = '') {
@@ -847,7 +871,10 @@ const filmNewTake = () => ({
   toCheck: false, check: null, checkError: '',   // Claude looks once by itself when `toCheck`; `check`: what it said
   // of a lip-sync: the voice takes in it, where the voice starts in its shot, the sound that was sent with
   // its length, and the length of the clip that came back
-  voiceIds: [], talkAt: 0, sound: null, sent: 0, length: 0
+  voiceIds: [], talkAt: 0, sound: null, sent: 0, length: 0,
+  clipSound: '',  // the sound of the clip itself: '' is off where our voice stands in for it, else 'on' or 'off'
+  fileName: '',   // its name in the media folder of the edit packages, once it has one
+  pictures: []    // the pictures it was made from, so that a changed one can be said
 });
 
 const filmRound = n => Math.round(n * 100) / 100;
@@ -936,6 +963,9 @@ function filmClipPlan(film, scene, shots, saved, route = shots[0].modelKey) {
   return plan;
 }
 
+// what tells two pictures apart
+const filmPictureKeys = items => items.map(x => x.blobId || x.id || x.remoteUrl || '');
+
 // The prompt of one clip. The start frame shows who and where already, so they are left out with one.
 function filmClipPrompt(film, scene, shots, plan) {
   const place = film.places.find(p => p.id === scene.placeId), many = shots.length > 1;
@@ -976,14 +1006,15 @@ const filmShownTake = (scene, shot) => scene.takes.find(t => t.id === shot.appro
   || scene.takes.filter(t => t.state === 'ready' && t.cuts[shot.id]).at(-1) || null;
 
 // what Play shows, shot by shot: a part of a clip, else a picture, else the words.
-// A lip-synced clip has its lines in it; over any other clip they are played with it.
-function filmPlayItems(film, scenes) {
+// A lip-synced clip has its lines in it; over any other clip they are played with it. `pick`: the clip of a shot.
+function filmPlayItems(film, scenes, pick = filmShownTake) {
   return scenes.flatMap(scene => scene.shots.map(shot => {
-    const take = filmShownTake(scene, shot), cut = take?.cuts[shot.id];
+    const take = pick(scene, shot), cut = take?.cuts[shot.id];
     const inClip = d => take?.kind === 'lipsync' && filmLineWay(film, d) === 'lipsync';
     const voices = shot.dialogue.filter(d => filmUsesVoice(film, d) && !inClip(d)).map(d => filmLineTake(scene, d)).filter(Boolean);
-    // the clip says these lines itself, so it is silent where our voice stands in for it
-    const quiet = !!take && take.kind !== 'lipsync' && shot.dialogue.some(d => filmLineWay(film, d) === 'lipsync' && filmLineTake(scene, d));
+    // silent where our voice stands in for the clip's, but not when the clip says a line of its own
+    const says = shot.dialogue.some(d => d.line.trim() && ['native', ''].includes(filmLineWay(film, d)));
+    const quiet = !!take && take.kind !== 'lipsync' && (take.clipSound ? take.clipSound === 'off' : voices.length > 0 && !says);
     const view = film.places.find(p => p.id === scene.placeId)?.views.find(v => v.id === shot.viewId);
     return {
       sceneId: scene.id, shotId: shot.id, take, from: cut?.in || 0,
@@ -1000,7 +1031,7 @@ const FILM_WAYS = [['', 'Not chosen yet'], ['native', 'Kling says it, with the c
 // a voice take: one paid task that says one line. `prompt`: the words that were sent
 const filmNewVoiceTake = () => ({
   id: uid('take'), createdAt: Date.now(), lineId: '', modelKey: '', options: {}, prompt: '', jobId: '', histId: '', taskId: '', blobId: '', url: '',
-  seconds: 0, estimate: 0, credits: null, state: 'waiting', error: '', saved: false
+  seconds: 0, estimate: 0, credits: null, state: 'waiting', error: '', saved: false, fileName: ''
 });
 // Kie's price on 2026-12-30: 11.2 credits for 1,000 characters. A made take says what it really cost.
 const filmVoiceCredits = text => Math.ceil(text.length * 1120 / 1000) / 100;
@@ -1057,6 +1088,8 @@ function filmLipWhy(film, scene, take) {
   if (shots.length > 1) return 'Lip-sync needs a clip of one shot, and this one has several. Press “This shot alone again” on the shot that speaks.';
   const [shot] = shots, speakers = new Set(shot.dialogue.filter(d => d.onScreen && d.line.trim()).map(d => d.castId || filmKey(d.speaker)));
   if (shot.castIds.length > 1 || speakers.size > 1) return 'Two people are in this picture, and lip-sync needs one. Give the speaker a shot alone, and show the listener’s face in another one.';
+  // the result has only the sound that is sent, so a line the clip says itself would be lost
+  if (shot.dialogue.some(d => d.line.trim() && ['native', ''].includes(filmLineWay(film, d)))) return 'Kling says another line of this shot, and lip-sync would lose it. Choose “Our voice” on every line whose mouth is seen.';
   if (lines.some(d => !filmLineTake(scene, d)?.seconds)) return 'Make the voice of the line first.';
   return take.blobId ? '' : 'Save the clip first.';
 }
@@ -1065,14 +1098,21 @@ function filmSourceTake(scene, take) {
   const from = take.draftOf && scene.takes.find(t => t.id === take.draftOf);
   return from ? filmSourceTake(scene, from) : take;
 }
-// one channel of samples (-1 to 1) as a WAV file
-function filmWavBytes(samples, rate) {
-  const out = new DataView(new ArrayBuffer(44 + samples.length * 2));
+// the 44 bytes in front of the samples of a WAV file of `frames` samples in each of `n` channels
+function filmWavHead(frames, n, rate, out = new DataView(new ArrayBuffer(44))) {
+  const size = frames * n * 2;
   const word = (at, text) => [...text].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
-  const long = (at, n) => out.setUint32(at, n, true), short = (at, n) => out.setUint16(at, n, true);
-  word(0, 'RIFF'); long(4, 36 + samples.length * 2); word(8, 'WAVEfmt '); long(16, 16); short(20, 1); short(22, 1);
-  long(24, rate); long(28, rate * 2); short(32, 2); short(34, 16); word(36, 'data'); long(40, samples.length * 2);
-  samples.forEach((v, i) => out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+  const long = (at, value) => out.setUint32(at, value, true), short = (at, value) => out.setUint16(at, value, true);
+  word(0, 'RIFF'); long(4, 36 + size); word(8, 'WAVEfmt '); long(16, 16); short(20, 1); short(22, n);
+  long(24, rate); long(28, rate * n * 2); short(32, n * 2); short(34, 16); word(36, 'data'); long(40, size);
+  return out.buffer;
+}
+// samples (-1 to 1) as a WAV file: one channel, or a list of channels of one length
+function filmWavBytes(samples, rate) {
+  const channels = typeof samples[0] === 'number' ? [samples] : samples, n = channels.length;
+  const out = new DataView(new ArrayBuffer(44 + channels[0].length * n * 2));
+  filmWavHead(channels[0].length, n, rate, out);
+  channels.forEach((channel, c) => channel.forEach((v, i) => out.setInt16(44 + (i * n + c) * 2, Math.max(-1, Math.min(1, v)) * 32767, true)));
   return out.buffer;
 }
 
@@ -1122,7 +1162,7 @@ function filmSoundPlan(film, episode, items) {
   const add = (sound, from, to, gain, fadeIn = 0, fadeOut = 0, loop = false) => {
     const take = sound && filmPickedTake(sound);
     const end = take && (loop || !take.seconds ? to : Math.min(to, filmRound(from + take.seconds)));
-    if (take && end > from) plan.push({ take, from, to: end, gain, fadeIn, fadeOut, loop });
+    if (take && end > from) plan.push({ sound, take, from, to: end, gain, fadeIn, fadeOut, loop });
   };
   for (const cue of episode.audio.music) {
     const a = spans.get(cue.fromShotId), b = spans.get(cue.toShotId) || a;

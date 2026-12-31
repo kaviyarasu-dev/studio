@@ -96,7 +96,7 @@ Character Sheet has "One" and "Many" (`state.charMany`). "Many" is a list of cha
 
 ### Films
 
-The third tab, "Film", holds a film as data and makes video clips from its shots, voices for its lines, music and effects. The steps to come are in `plans/` (6 to 8). Files: `20-film-data.js` (shapes, helpers, storage, the copy in the folder), `21-film-claude.js` (what Claude does with a script), `23-film-story.js` (the Story room), `24-film-takes.js` (sending and collecting clips), `25-film-clips.js` (the clips on the screen), `26-film-play.js` (Play), `27-film-checks.js` (Claude's look at clips and cuts, the wall), `28-film-voice.js` (the voices of the lines, lip-sync), `29-film-music.js` (music and effects), `22-film-ui.js` (the tab), `css/film.css`. New top-level names start with `film`. The tags of `23` to `29` stand before `22`, because `22` draws the tab from its own start.
+The third tab, "Film", holds a film as data and makes video clips from its shots, voices for its lines, music and effects, and writes an edit package for a video editor. The plans are in `plans/`: step 6 is built; steps 7 and 8 are to come. Files: `20-film-data.js` (shapes, helpers, storage, the copy in the folder), `21-film-claude.js` (what Claude does with a script), `23-film-story.js` (the Story room), `24-film-takes.js` (sending and collecting clips), `25-film-clips.js` (the clips on the screen), `26-film-play.js` (Play), `27-film-checks.js` (Claude's look at clips and cuts, the wall), `28-film-voice.js` (the voices of the lines, lip-sync), `29-film-music.js` (music and effects), `30-film-package.js` (the edit package), `22-film-ui.js` (the tab), `css/film.css`. New top-level names start with `film`. The tags of `23` to `30` stand before `22`, because `22` draws the tab from its own start.
 
 - A film has people, places and things once; every episode uses them. A person of a film always points to a saved character (`charId`); other outfits, and the views of a place, keep their own pictures in the film. A short film has one episode, which opens by itself.
 - `filmNew…` in `20` list every field. **A new field goes in there**: `filmFill` gives it to films saved before.
@@ -131,14 +131,26 @@ Voices and lip-sync (`28-film-voice.js`; plan `step-5`, built):
 - A mouth that is not seen (or a narrator) always needs our voice. A seen mouth has `line.way`: '' until the user chooses `native` or `lipsync`. There is no default, and '' sends nothing.
 - A take's mark has a `lineId`; that is how `filmTakeChange`, `filmOnResult` and `filmKeepFile` tell a voice from a clip. `take.seconds` is measured from the file, and `filmShotNeeds` offers the longer shot.
 - The voice of a line: `member.voice` (an outfit that is not the first may have its own), else `film.voices[filmKey(speaker)]`.
-- Lip-sync is a further take of the clip (`kind: 'lipsync'`, `draftOf` the 1080p take, the same cuts). `filmLipWhy` allows one shot with one person; a draft gets none. The sound that is sent is a WAV of exactly the clip's length with the lines from `shot.talkAt` on, because the model makes its result as long as the sound. `take.length` is measured on arrival and a difference is said on the take. `filmSourceTake` leads back to the Kling take (prompt, route, stale check).
+- Lip-sync is a further take of the clip (`kind: 'lipsync'`, `draftOf` the 1080p take, the same cuts). `filmLipWhy` allows one shot with one person; a draft gets none. The sound that is sent is a WAV of exactly the clip's length with the lines from `shot.talkAt` on, because the model makes its result as long as the sound. `take.length` is measured on arrival and a difference is said on the take. `filmSourceTake` leads back to the Kling take (prompt, route, stale check). It is refused while the clip says a seen line of its own, because the result has only the sound that was sent.
+- `take.clipSound`: '' means Play mutes the clip where our voice is heard, unless the clip says a line of that shot; 'on' and 'off' are the user's choice.
 
 Music and effects (`29-film-music.js`):
 
-- Themes are in `film.themes`, the room tone in `place.tone`, cues and effects in `episode.audio`. Cues and effects hang on shot IDs, never on a time. When Claude writes the shots again, `filmCarryCues` moves those of a shot that is gone.
+- Themes are in `film.themes`, the room tone in `place.tone`, cues and effects in `episode.audio`. Cues and effects hang on shot IDs, never on a time. When Claude writes the shots again, `filmCarryCues` moves those of a shot that is gone. **Whatever else moves or removes shots goes through `filmKeepCues(episode, change)`**, so a cue still lies between its two shots.
 - A sound has takes like a line and is paid through `filmPay` with a `soundId` in the mark. One music request gives several versions: the further ones become takes that cost nothing (`filmFillSound`). A file of one's own is a take with `modelKey: 'file'`.
 - `filmSoundPlan` (a helper in `20`) says when everything but the lines is heard; Play uses it. Nothing is mixed into one file.
 - "Suggest sound" only fills `episode.soundIdeas`; "Add the ticked" makes the cues and effects, and nothing is generated by that.
+
+Edit package (`30-film-package.js`; plan `step-6`, built, not yet tried in an editor):
+
+- One press writes into the save folder: `films/<film.folder>/media/` (every clip, voice, music and effect once; sound as 48 kHz WAV) and a new folder per export with the XML timeline (FCP 7, for Resolve and Premiere), SRT, `shot-list.csv` and `README.txt`. A scene, an episode or every episode of the film; nothing is paid or sent.
+- Without a save folder the same files go into one ZIP (`filmZipTarget`, up to `FILM_ZIP_MOST`). `filmPackWrite` writes through a target (`size`, `put`, `taken`, `done`), so both ways make the same package.
+- The long sound files for CapCut (`filmMixFile`) are mixed a minute at a time and handed on as `{ size, stream() }`, never as one piece in memory. Their loudness is that of Play (`filmGainPoints`, checked against `filmSoundGain`).
+- `filmPackKeep` saves what an export changes in an episode, open or not, and answers for that very write.
+- "The pictures have changed" compares `take.pictures` (set by `filmRequest`) with what a press would send now; takes made before it have none and are not warned.
+- What an editor already uses keeps its meaning: a media file is never written over, `take.fileName` is kept, and the numbers of episodes, scenes and shots (`code`, with every number ever used in `film.episodeCodes` and `episode.codes`; file names in `film.mediaNames`) are given at the first export and never change or come back. `episode.exports` holds what the last export of each scope held, for "what is new": the key is the scene ID or `episode` (all parts together), and it is saved only after the whole package is out.
+- The part between `/* ===== FILM PACKAGE HELPERS` and `/* ===== END FILM PACKAGE HELPERS` stays free of DOM, storage and app state; `film-check.mjs` runs it after the helpers of `20`. Lengths and frame rates are read from each MP4 (`filmMp4Info`), never assumed from the model.
+- `tests/mp4.mjs` makes MP4 files that say what they hold and cannot be played (`tests/clip.mjs` makes WebM, which the reader does not read).
 
 The Story room (`23-film-story.js`, plan `step-3b`, built): from an idea to scenes, script pages and the checks of the story, in `film.story` (null until the user starts it).
 

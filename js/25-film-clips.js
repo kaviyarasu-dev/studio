@@ -203,7 +203,7 @@ function filmPaintTake(el, box, scene, take) {
   }
 
   const said = shots.flatMap(s => filmLipTakes(film, scene, s)).map(t => t?.id);
-  const key = [take.state, take.error, take.saved, take.cuts, take.check, take.checkError, filmChecking.has(take.id), stale, final, filmDaysLeft(take, now), job && [!!job.unsure, activeJobs.has(job.id), job.lastError],
+  const key = [take.state, take.error, take.saved, take.clipSound, take.cuts, take.check, take.checkError, filmChecking.has(take.id), stale, final, filmDaysLeft(take, now), job && [!!job.unsure, activeJobs.has(job.id), job.lastError],
     shots.map(s => [filmShotName(scene, s.id), s.approvedTakeId === take.id, s.talkAt]),
     take.length, said, filmLipWhy(film, scene, take), filmWaitingOn(scene, take.shotIds), !!film.budget.credits && film.spent + take.seconds * FILM_CREDITS.lips > film.budget.credits];
   // Claude's answer comes at any time: a number that is being typed stays, and the box is painted on leaving it
@@ -274,6 +274,15 @@ function filmPaintTake(el, box, scene, take) {
       shots.length > 1 && sheetButton('btn-soft btn-sm', 'Approve all shots', () => approve(shots)),
       shots.length === take.shotIds.length && sheetButton('btn-sm film-redo', 'Redo', () => filmEdit(box, scene, take.shotIds, { prompt: take.prompt, fixes: open })));
     body.append(tools, filmCheckBox(mark, scene, take, video));
+    if (take.kind !== 'lipsync') {   // a lip-sync has our voice as its own sound
+      const sound = document.createElement('select');
+      sound.className = 'film-clip-sound';
+      sound.setAttribute('aria-label', 'The sound of this clip itself in Play');
+      sound.append(new Option('Off under our voice', ''), new Option('Always on', 'on'), new Option('Always off', 'off'));
+      sound.value = take.clipSound;
+      sound.onchange = () => { take.clipSound = sound.value; filmTouch(episode); };
+      body.append(filmBox('film-clip-buttons', 'The clip’s own sound', sound));
+    }
     const lip = filmLipBox(scene, take);
     if (lip) body.append(lip);
     if (take.kind !== 'draft') return;

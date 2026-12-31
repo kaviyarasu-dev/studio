@@ -679,7 +679,9 @@ function filmFixTicked() {
         if (!to) return false;
         if (to.shots.map(s => s.id).join() !== order) { moved = true; return false; }   // the numbers would hit other shots
         if (!undo.shots.has(id)) undo.shots.set(id, structuredClone(to.shots));
-        const done = filmFixShots(f, to, out, undo.views);
+        undo.cues ||= e.audio.music.map(c => [c.id, c.fromShotId, c.toShotId]);
+        let done;
+        filmKeepCues(e, () => { done = filmFixShots(f, to, out, undo.views); });
         for (const key of Object.keys(all)) all[key] += done[key];
         if (e.advice) e.advice.problems = e.advice.problems.filter(x => !mine.some(m => m.id === x.id));
         undo.text = [all.changed && `${filmPlural(all.changed, 'shot')} changed`, all.added && `${all.added} new`, all.removed && `${all.removed} removed`].filter(Boolean).join(', ') + '.';
@@ -746,6 +748,7 @@ async function filmUndoClaude() {
       filmCarryCues(episode.audio, scene.shots, shots);
       scene.shots = shots;
     }
+    for (const [id, fromShotId, toShotId] of undo.cues || []) Object.assign(episode.audio.music.find(c => c.id === id) || {}, { fromShotId, toShotId });
     for (const [placeId, viewId] of undo.views) await drop(film.places.find(p => p.id === placeId)?.views || [], 'view', viewId);
     if (undo.advice) episode.advice = undo.advice;
   } else {

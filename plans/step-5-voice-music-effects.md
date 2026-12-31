@@ -152,9 +152,10 @@ Stage 1 built 2026-12-30 (Parts A and B, and the voice part of E). Stage 2 built
   - A seen mouth has two ways only, Kling or our voice. There is no default. Talking photo and HappyWan are left out.
   - Stage 2. Lip-sync (Volcengine) on a 1080p clip of one shot with one person, never on a draft; the result is a take "1080p with our voice". Until a clip has it, its mouth moves to its own voice and Play mutes that clip.
   - Themes in the Library, a room tone per place, music cues and effects in a fold of each episode, a file of one's own for any of them, and "Suggest sound" per scene.
+  - `clipSound` of a take is '' (off under our voice), 'on' or 'off'. Lip-sync is refused while the shot has a seen line that the clip says itself.
   - Play uses the volume of audio elements, not Web Audio. A cue has no `seconds` of its own: it runs from its first shot to the end of its last.
 - Voices chosen, and how Tamil sounded: not tried yet.
 - Default way for lines on camera, and for two people talking: none; the user chooses on each line.
 - Real credits per line, music request and effect: not known, nothing was paid. Kie's price list: 11.2 per 1,000 characters, 12, about 2.5.
 - Answer from Kie about rights: not asked yet.
-- New `?v=` number: 24.
+- New `?v=` number: 25.

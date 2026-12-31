@@ -112,7 +112,7 @@ function filmRequest(film, scene, shots, { kind, prompt, frame, from }) {
     else if (clip.plan.pictures.length) bag = { imageRefs: clip.plan.pictures.map(p => p.item) };
     text = (prompt ?? clip.prompt).trim();
     estimate = clip.estimate;
-    take = { cuts: filmPlannedCuts(shots, key), prompt: text, base: clip.prompt, frame, seconds: clip.seconds };
+    take = { cuts: filmPlannedCuts(shots, key), prompt: text, base: clip.prompt, frame, seconds: clip.seconds, pictures: filmPictureKeys(bag.firstFrame || bag.imageRefs || []) };
   }
   const m = VIDEO_MODELS.find(x => x.key === key);
   const snapshot = filmSnapshot(options, bag, text, taskId);

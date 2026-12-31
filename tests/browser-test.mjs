@@ -11,6 +11,7 @@ import { ROOT, SCRIPTS } from './load.mjs';
 import { startChrome, sleep } from './chrome.mjs';
 import { FakeKie, png } from './fake-kie.mjs';
 import { makeClip } from './clip.mjs';
+import { makeMp4 } from './mp4.mjs';
 
 const args = process.argv.slice(2);
 const wanted = args.filter(a => !a.startsWith('--'));
@@ -247,6 +248,46 @@ async function makeDraft(p, n, button = '.film-send') {
 const sendAgain = (p, more = '') => p.js(`(() => { const scene = filmState.episode.scenes[0];
   return Promise.race([filmSend({ filmId: filmState.film.id, episodeId: filmState.episode.id, sceneId: scene.id, shotIds: [scene.shots[0].id] ${more} }).then(r => r.error || ''),
     new Promise(resolve => testSetTimeout(() => resolve('it was taken'), 3000))]); })()`);
+
+/* the edit package */
+// every file of the open film's folder, with the words of the text files
+const packFiles = p => p.js(`(async () => {
+  const out = {}, walk = async (dir, path) => {
+    for await (const [name, handle] of dir.entries()) {
+      if (handle.kind === 'directory') await walk(handle, path + name + '/');
+      else { const file = await handle.getFile(); out[path + name] = { size: file.size, at: file.lastModified, text: /[.](xml|srt|csv|txt)$/.test(name) ? await file.text() : '' }; }
+    }
+  };
+  let dir = await navigator.storage.getDirectory();
+  for (const name of ['films', filmState.film.folder]) dir = await dir.getDirectoryHandle(name);
+  await walk(dir, '');
+  return out;
+})()`);
+// Players of clips still load after a reload and move the page under the mouse, so the button has to stand still
+// first. The handler of a click can run a moment after it, and the list fills after the dialog opens, which moves
+// the buttons of the dialog: `ready` is what its status says when that is done.
+async function openPack(p, button, ready = /shots?,/) {
+  await p.js(`new Promise(done => { let last, same = 0; const look = () => { const y = document.querySelector('${button}').getBoundingClientRect().y;
+    same = y === last ? same + 1 : 0; last = y; same < 8 ? testSetTimeout(look, 100) : done(); }; look(); })`);
+  // under load the page can still move between the press and the release; then the press is made again, as a user would
+  for (let i = 0; i < 3; i++) {
+    await p.click(button);
+    if (await p.until(`!!document.querySelector('.film-package[open]')`, 'the dialog', 3000).then(() => true, () => false)) break;
+  }
+  await p.until(`${ready}.test(document.querySelector('.film-package[open] .film-package-status')?.textContent)`, 'the dialog');
+}
+const packStatus = p => p.js(`document.querySelector('.film-package-status').textContent`);
+const packEnd = p => p.until(`/^(Written|Not finished|Stopped|[0-9]+ packages)/.test(document.querySelector('.film-package-status').textContent)`, 'the writing to end', 30000);
+async function writePack(p) {
+  await p.js(`document.querySelector('.film-package-status').textContent = ''`);
+  await p.click('.film-package-write');
+  await packEnd(p);
+  return packStatus(p);
+}
+async function closePack(p) {
+  await p.click('.film-package-close');
+  await p.until(`!document.querySelector('.film-package')`, 'the dialog to close');
+}
 
 /* a script, and what the fake Claude makes of it */
 const SCRIPT = `MISSED CALL
@@ -2195,6 +2236,445 @@ const TESTS = {
 
 /* ---------- the clips of a film ---------- */
 Object.assign(TESTS, {
+  // the files an editor opens, written into the browser's private folder. The clips are MP4 files that say what
+  // they hold and cannot be played, which is all the package reads of them.
+  async 'film-package'(p) {
+    if (p.base.startsWith('file:')) return 'not used when opened as a file';
+    await p.js(`window.showDirectoryPicker = () => navigator.storage.getDirectory(); chooseFolder()`);
+    await smallFilm(p);
+    await filmShots(p, [{ seconds: 2, action: 'A phone.', joinNext: true }, { seconds: 2, action: 'A hand.', joinNext: true }, { seconds: 2, action: 'A lamp.' },
+      { seconds: 2, action: 'The door & the <rain>.' }, { seconds: 3, action: 'Nothing yet.' }]);
+    const made = more => makeMp4({ width: 1920, height: 1080, ...more }).toString('base64');
+    await p.js(`(async () => {
+      const mp4 = b64 => saveBlob(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: 'video/mp4' }), 'video');
+      const wav = seconds => saveBlob(new Blob([filmWavBytes(new Float32Array(48000 * seconds), 48000)], { type: 'audio/wav' }), 'audio');
+      const heard = async (seconds, more) => Object.assign(filmNewVoiceTake(), { state: 'ready', saved: true, seconds, blobId: await wav(seconds || 1), modelKey: 'file', ...more });
+      const scene = filmState.episode.scenes[0], [a, b, c, d] = scene.shots;
+      const clip = async (shots, blobId) => Object.assign(filmNewTake(), { state: 'ready', saved: true, blobId, modelKey: 'kling_45', prompt: '=words', shotIds: shots.map(s => s.id),
+        cuts: Object.fromEntries(shots.map((s, i) => [s.id, { in: i * 2, out: i * 2 + 2, sure: true }])) });
+      scene.takes.push(await clip([a, b, c], await mp4('${made({ scale: 24, frames: 168 })}')), await clip([d], await mp4('${made({ scale: 25, frames: 100, channels: 0 })}')));
+      d.dialogue.push(Object.assign(filmNewLine(), { speaker: 'Ravi', line: 'நான் தான், அக்கா.', onScreen: false }));
+      scene.voices.push(await heard(0, { lineId: d.dialogue[0].id }));   // a length nobody has read yet
+      const theme = filmNewSound('Theme', 'veena');
+      theme.takes.push(await heard(10));
+      filmState.film.themes.push(theme);
+      filmState.episode.audio.music.push(Object.assign(filmNewCue(), { themeId: theme.id, fromShotId: b.id, toShotId: d.id }));
+      const door = Object.assign(filmNewEffect(), filmNewSound('Door', 'a knock'), { shotId: d.id });
+      door.takes.push(await heard(1));
+      filmState.episode.audio.effects.push(door);
+      filmTouch(filmState.film); filmTouch(filmState.episode); filmRender();
+    })()`);
+    await filmSaved(p);
+
+    // the pieces of the first video track: [file, start, end, in, out]
+    const pieces = xml => p.js(`(() => {
+      const doc = new DOMParser().parseFromString(${JSON.stringify(xml)}, 'text/xml');
+      if (doc.querySelector('parsererror')) return 'not XML: ' + doc.querySelector('parsererror').textContent;
+      return [...doc.querySelector('video > track').querySelectorAll('clipitem')].map(x => [x.querySelector('name').textContent, ...['start', 'end', 'in', 'out'].map(t => Number(x.querySelector(':scope > ' + t).textContent))]);
+    })()`);
+    await openPack(p, '.film-package-episode');
+    await p.until(`document.querySelector('.film-package-status').textContent === '5 shots, 11 s.'`, 'what the package would hold');
+    const warned = await p.js(`document.querySelector('.film-package-list').textContent`);
+    assert(warned.includes('No clip, so there is a gap of the right length: shot 1.5') && warned.includes('Not approved') && !warned.includes('could be read'), 'the warnings: ' + warned);
+    await field(p, '.film-package', 'Folder path', 'D:\\Films');
+    await p.shot('film-package');
+    const said = await writePack(p);
+    assert(said.includes('5 new media files, 0 there already'), said);
+
+    const first = await packFiles(p), names = Object.keys(first).sort(), folder = names.find(n => n.endsWith('/e01.xml'))?.split('/')[0];
+    assert(folder && /^e01_\d{4}-\d\d-\d\d_\d\d-\d\d$/.test(folder), 'the folder of the package: ' + names.join(' '));
+    same(names.filter(n => n.startsWith('media/')), ['media/dialogue/e01_s01_sh040_ravi_v01.wav', 'media/effects/e01_s01_sh040_door_v01.wav', 'media/music/theme-theme_v01.wav',
+      'media/video/e01_s01_sh010-030_v01.mp4', 'media/video/e01_s01_sh040_v01.mp4'], 'the media files');
+    same(names.filter(n => !n.startsWith('media/')), ['README.txt', 'e01.srt', 'e01.xml', 'shot-list.csv'].map(n => `${folder}/${n}`), 'the files of the package, and no note that it is unfinished');
+    same([first['media/video/e01_s01_sh040_v01.mp4'].size, first['media/dialogue/e01_s01_sh040_ravi_v01.wav'].size, first['media/music/theme-theme_v01.wav'].size],
+      [Buffer.from(made({ scale: 25, frames: 100, channels: 0 }), 'base64').length, 44 + 48000 * 2, 44 + 48000 * 10 * 4], 'a clip as it is, a voice as mono and music as stereo WAV');
+    const text = name => first[`${folder}/${name}`].text;
+    same(await pieces(text('e01.xml')), [['e01_s01_sh010-030_v01.mp4', 0, 48, 0, 48], ['e01_s01_sh010-030_v01.mp4', 48, 96, 48, 96], ['e01_s01_sh010-030_v01.mp4', 96, 144, 96, 144],
+      ['e01_s01_sh040_v01.mp4', 144, 192, 0, 50]], 'the cuts: three pieces of one file, then a 25 fps clip');
+    const folderName = await p.js('filmState.film.folder');
+    assert(text('e01.xml').includes(`<pathurl>file://localhost/D%3a/Films/films/${folderName}/media/video/e01_s01_sh040_v01.mp4</pathurl>`), 'the address of a clip');
+    assert(/00:00:06,400 --> 00:00:07,400\r?\nநான் தான், அக்கா\./.test(text('e01.srt')), 'the subtitles: ' + text('e01.srt'));
+    assert(text('README.txt').includes('This is the first export of it.') && text('README.txt').includes('frame rate to 24'), 'the README');
+    assert(text('README.txt').includes('for exactly that long, or all that follows comes early: shot 1.5 (3 s).'), 'the gap in CapCut: ' + text('README.txt'));
+    assert(text('shot-list.csv').includes("'=words") && text('shot-list.csv').includes('s01_sh050'), 'the shot list');
+    same(await p.js('[filmState.film.editPath, filmState.episode.scenes[0].shots.map(s => s.code).join(" "), filmState.episode.scenes[0].voices[0].seconds]'),
+      ['D:\\Films', 's01_sh010 s01_sh020 s01_sh030 s01_sh040 s01_sh050', 1], 'what the film remembers');
+
+    // again, after a reload, without the first shot and with gaps for what is not approved
+    await closePack(p);
+    await p.js(`(() => { const scene = filmState.episode.scenes[0];
+      scene.shots.splice(0, 1);
+      for (const shot of scene.shots.slice(0, 2)) shot.approvedTakeId = scene.takes[0].id;
+      filmTouch(filmState.episode); filmRender(); })()`);
+    await filmSaved(p);
+    await p.reload();
+    await openFilmTab(p);
+    await openPack(p, '.film-package-scene');
+    await field(p, '.film-package', 'Shots without', 'A gap');
+    await p.until(`document.querySelector('.film-package-list').textContent.includes('gap of the right length: shot 1.3, 1.4')`, 'the gaps to be said');
+    await writePack(p);
+    const second = await packFiles(p);
+    same(Object.keys(second).filter(n => n.startsWith('media/')).map(n => [n, second[n].at]).sort(), names.filter(n => n.startsWith('media/') && n in second).map(n => [n, first[n].at]), 'no media file is written twice');
+    const scene = Object.keys(second).find(n => n.endsWith('/e01_s01.xml'))?.split('/')[0];
+    assert(scene && scene.startsWith('e01_s01_'), 'the second package: ' + Object.keys(second).join(' '));
+    same(await pieces(second[`${scene}/e01_s01.xml`].text), [['e01_s01_sh010-030_v01.mp4', 0, 48, 48, 96], ['e01_s01_sh010-030_v01.mp4', 48, 96, 96, 144]], 'only the approved clips');
+    same(await p.js('filmState.episode.scenes[0].shots.map(s => s.code).join(" ")'), 's01_sh020 s01_sh030 s01_sh040 s01_sh050', 'the numbers stay');
+
+    await closePack(p);
+    await openPack(p, '.film-package-episode');
+    await writePack(p);
+    const third = await packFiles(p), last = Object.keys(third).filter(n => n.endsWith('/e01.xml') && !n.startsWith(folder + '/'))[0]?.split('/')[0];
+    assert(third[`${last}/README.txt`].text.includes('Removed: s01_sh010'), 'what is new: ' + third[`${last}/README.txt`].text);
+    same(p.kie.created.length, 0, 'paid tasks');
+
+    await p.size(390, 800, true);
+    await p.until(`(() => { const d = document.querySelector('.film-package'), r = d.getBoundingClientRect(); return d.scrollWidth <= d.clientWidth + 1 && r.left >= 0 && r.right <= 390; })()`, 'the dialog to fit a phone');
+    await p.shot('film-package-phone');
+  },
+
+  // what can go wrong on the way: no leave to use the folder, a lost file, a clip that arrives while the files are
+  // read, Stop, a write that fails, a changed clip, and a film that another tab changed
+  async 'film-package-trouble'(p) {
+    if (p.base.startsWith('file:')) return 'not used when opened as a file';
+    await p.js(`window.showDirectoryPicker = () => navigator.storage.getDirectory(); chooseFolder()`);
+    await smallFilm(p);
+    await filmShots(p, [{ seconds: 2, action: 'One.' }, { seconds: 2, action: 'Two.' }, { seconds: 2, action: 'Three.' }]);
+    const clip = more => makeMp4({ scale: 24, frames: 48, ...more }).toString('base64');
+    await p.js(`(async () => {
+      window.mp4 = (b64, type = 'video/mp4') => saveBlob(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type }), 'video');
+      const scene = filmState.episode.scenes[0], [a, b, c] = scene.shots;
+      // a clip whose type the server did not say, one whose file is gone, one that no reader can read
+      const blobs = [await mp4('${clip()}', 'application/octet-stream'), 'blob_gone', await saveBlob(new Blob(['no film'], { type: 'application/octet-stream' }), 'video')];
+      [a, b, c].forEach((shot, i) => scene.takes.push(Object.assign(filmNewTake(), { state: 'ready', saved: true, modelKey: 'kling_45', blobId: blobs[i],
+        shotIds: [shot.id], cuts: { [shot.id]: { in: 0, out: 2, sure: true } } })));
+      a.dialogue.push(Object.assign(filmNewLine(), { speaker: 'Ravi', line: 'Who is there?', onScreen: false }));
+      scene.voices.push(Object.assign(filmNewVoiceTake(), { state: 'ready', saved: true, seconds: 1, lineId: a.dialogue[0].id, blobId: 'blob_gone_too' }));
+      filmTouch(filmState.episode); filmRender();
+      window.real = { folderAccess, filmPutFile, filmMp4Info };
+    })()`);
+    await filmSaved(p);
+    const list = () => p.js(`document.querySelector('.film-package-list').textContent`);
+    const hidden = selector => p.js(`document.querySelector('${selector}').hidden`);
+
+    // the browser has not been told that the folder may be used
+    await p.js(`folderState.ready = false; window.folderAccess = async () => false`);
+    await openPack(p, '.film-package-episode', /Allow access/);
+    same(await list(), '', 'nothing is called gone while the folder cannot be read');
+    await p.click('.film-package-write');
+    await p.until(`/press .Write package. again/.test(document.querySelector('.film-package-status').textContent)`, 'it to say what to do');
+    // asked and allowed: a second press in that time does nothing
+    await p.js(`window.folderAccess = () => new Promise(resolve => { window.allow = () => resolve(true); })`);
+    await p.click('.film-package-write');
+    same(await p.js(`[document.querySelector('.film-package-write').disabled, document.querySelector('.film-package-close').disabled]`), [true, true], 'while the browser asks');
+    await p.js(`window.folderAccess = real.folderAccess; allow()`);
+    await packEnd(p);
+    assert((await packStatus(p)).startsWith('Written'), await packStatus(p));
+    await closePack(p);
+
+    // allowed when the dialog opens: asked there, and the list is that of the files
+    await p.js(`folderState.ready = false; window.folderAccess = async () => true`);
+    await openPack(p, '.film-package-episode');
+    const said = await list();
+    assert(said.includes('clip of shot 1.2 is gone') && said.includes('file of the voice at shot 1.1 is gone') && !said.includes('clip of shot 1.1 is gone'), 'what is lost: ' + said);
+    await p.js(`window.folderAccess = real.folderAccess`);
+    let files = await packFiles(p);
+    same(Object.keys(files).filter(n => n.startsWith('media/')).sort(), ['media/video/e01_s01_sh010_v01.mp4', 'media/video/e01_s01_sh030_v01.mp4'], 'an .mp4 is one whatever the server called it');
+    const srt = Object.keys(files).find(n => n.endsWith('.srt'));
+    assert(srt && files[srt].text.includes('Who is there?'), 'the subtitles: ' + Object.keys(files).join(' '));
+
+    // a clip comes from Kie while the files are being read: the one that was chosen goes out, and nothing is "gone"
+    await p.js(`(async () => {
+      const scene = filmState.episode.scenes[0], late = await mp4('${clip({ frames: 72 })}');
+      window.filmMp4Info = async blob => {
+        window.filmMp4Info = real.filmMp4Info;
+        const first = scene.takes[0];
+        scene.takes.push(Object.assign(filmNewTake(), { state: 'ready', saved: true, modelKey: 'kling_45', blobId: late, shotIds: first.shotIds, cuts: structuredClone(first.cuts) }));
+        filmTouch(filmState.episode);
+        return real.filmMp4Info(blob);
+      };
+    })()`);
+    assert((await writePack(p)).includes('0 new media files, 2 there already'), await packStatus(p));
+    // the lost voice is said; the clip that arrived is not taken for a sound that is gone
+    assert(!await p.js(`[...document.querySelectorAll('.film-package-list li')].some(x => x.textContent === 'The file of a sound is gone: e01_s01_sh010')`), 'a clip that was not read: ' + await list());
+
+    // Stop, in the middle of the new clip: nothing half written stays
+    const before = Object.keys(await packFiles(p)).length;
+    await p.js(`window.filmPutFile = async (dir, name, blob, signal) => {
+      if (name.endsWith('.mp4')) await new Promise(resolve => signal.addEventListener('abort', resolve));
+      return real.filmPutFile(dir, name, blob, signal);
+    }`);
+    await p.click('.film-package-write');
+    await p.until(`/^File /.test(document.querySelector('.film-package-status').textContent)`, 'a file to be written');
+    // a busy computer holds the file a moment: the first try to remove it is refused
+    await p.js(`{ const remove = FileSystemDirectoryHandle.prototype.removeEntry; FileSystemDirectoryHandle.prototype.removeEntry = function () {
+      FileSystemDirectoryHandle.prototype.removeEntry = remove;
+      return Promise.reject(new DOMException('held', 'NoModificationAllowedError'));
+    }; }`);
+    await p.click('.film-package-stop');
+    await p.until(`/^Stopped/.test(document.querySelector('.film-package-status').textContent)`, 'it to stop');
+    files = await packFiles(p);
+    same([Object.keys(files).length, 'UNFINISHED.txt' in files, 'media/video/e01_s01_sh010_v02.mp4' in files], [before + 1, true, false], 'after Stop');
+
+    // a write that fails says which file, and leaves the note
+    await p.js(`window.filmPutFile = async (dir, name, blob, signal) => { if (name.endsWith('.mp4')) throw new Error('disk full'); return real.filmPutFile(dir, name, blob, signal); }`);
+    same(await writePack(p), 'Not finished: e01_s01_sh010_v02.mp4: disk full', 'a failed write');
+    assert('UNFINISHED.txt' in await packFiles(p), 'the note that it is unfinished');
+
+    // then it works: the changed clip is a new file, and the old one is not touched
+    const old = (await packFiles(p))['media/video/e01_s01_sh010_v01.mp4'];
+    await p.js(`window.filmPutFile = real.filmPutFile`);
+    assert((await writePack(p)).includes('1 new media file, 1 there already'), await packStatus(p));
+    files = await packFiles(p);
+    same(['UNFINISHED.txt' in files, 'media/video/e01_s01_sh010_v02.mp4' in files, files['media/video/e01_s01_sh010_v01.mp4']], [false, true, old], 'the files after it');
+
+    // the same take with another file: never written over
+    await p.js(`(async () => { const take = filmState.episode.scenes[0].takes.at(-1); take.blobId = await mp4('${clip({ frames: 96, filler: 4000 })}'); filmTouch(filmState.episode); })()`);
+    await filmSaved(p);
+    await writePack(p);
+    const now = await packFiles(p);
+    same([now['media/video/e01_s01_sh010_v03.mp4']?.size > 4000, now['media/video/e01_s01_sh010_v02.mp4']], [true, files['media/video/e01_s01_sh010_v02.mp4']], 'a file in media is never written over');
+
+    // without any line there is no subtitle file, and the README asks for none
+    await p.js(`filmState.episode.scenes[0].shots[0].dialogue = []; filmTouch(filmState.episode)`);
+    await filmSaved(p);
+    const known = new Set(Object.keys(now));
+    await writePack(p);
+    const added = Object.entries(await packFiles(p)).filter(([n]) => !known.has(n));
+    assert(!added.some(([n]) => n.endsWith('.srt')) && added.find(([n]) => n.endsWith('README.txt'))[1].text.includes('no subtitle file'), 'without lines: ' + added.map(x => x[0]));
+
+    // another tab changes the film while the package is written
+    await p.js(`window.filmPutFile = async (dir, name, blob, signal) => {
+      if (name === 'README.txt') await filmWrite([await filmGet('episodes', filmState.episode.id)], [], true);
+      return real.filmPutFile(dir, name, blob, signal);
+    }`);
+    assert((await writePack(p)).startsWith('Written') && (await list()).includes('could not be saved'), 'a save that failed: ' + await list());
+    await p.until(`(() => { const button = document.querySelector('.film-package-write'); if (!button.hidden) button.click(); return button.hidden; })()`, 'the older dialog to stop');
+    assert((await p.js(`document.querySelector('.film-package .film-warn').textContent`)).includes('changed somewhere else') && await hidden('.film-package-stop'), 'what it says');
+    await closePack(p);
+    same(p.kie.created.length, 0, 'paid tasks');
+  },
+
+  // without a save folder the package is one ZIP; with the long sound files of CapCut in it
+  async 'film-package-zip'(p) {
+    await smallFilm(p);
+    await filmShots(p, [{ seconds: 2, action: 'One.' }, { seconds: 2, action: 'Two.' }]);
+    const made = makeMp4({ scale: 24, frames: 48 }).toString('base64');
+    await p.js(`(async () => {
+      const mp4 = () => saveBlob(new Blob([Uint8Array.from(atob('${made}'), c => c.charCodeAt(0))], { type: 'video/mp4' }), 'video');
+      // sounds of one loudness, so that the loudness in the mixed files can be read off
+      window.flat = (seconds, value) => saveBlob(new Blob([filmWavBytes(new Float32Array(48000 * seconds).fill(value), 48000)], { type: 'audio/wav' }), 'audio');
+      const heard = async (seconds, value) => Object.assign(filmNewVoiceTake(), { state: 'ready', saved: true, seconds, blobId: await flat(seconds, value), modelKey: 'file' });
+      window.picture = text => saveBlob(new Blob([text], { type: 'image/png' }), 'image');
+      const { film, episode } = filmState, scene = episode.scenes[0], [a, b] = scene.shots;
+      // a clip as a press makes it, from a start frame
+      a.startFrame = { blobId: await picture('one'), name: 'frame.png' };
+      const sent = filmRequest(film, scene, [a], { kind: 'draft' });
+      if (sent.why) throw new Error(sent.why);
+      const clip = async (shot, more) => ({ ...filmNewTake(), state: 'ready', saved: true, blobId: await mp4(), modelKey: 'kling_45', shotIds: [shot.id], cuts: { [shot.id]: { in: 0, out: 2, sure: true } }, ...more });
+      scene.takes.push(await clip(a, { modelKey: sent.take.modelKey, prompt: sent.take.prompt, base: sent.take.base, pictures: sent.take.pictures }), await clip(b, {}));
+      a.dialogue.push(Object.assign(filmNewLine(), { speaker: 'Ravi', line: 'Who is there?', onScreen: false }));
+      scene.voices.push({ ...await heard(1, 0.25), lineId: a.dialogue[0].id });
+      const theme = filmNewSound('Theme', 'veena');
+      theme.takes.push(await heard(10, 0.5));
+      film.themes.push(theme);
+      episode.audio.music.push(Object.assign(filmNewCue(), { themeId: theme.id, fromShotId: a.id, toShotId: b.id, gain: 0.4, fadeIn: 1, fadeOut: 1 }));
+      const door = Object.assign(filmNewEffect(), filmNewSound('Door', 'a knock'), { shotId: b.id, offset: 0.5, gain: 1 });
+      door.takes.push(await heard(1, 0.125));
+      episode.audio.effects.push(door);
+      window.triggerDownloadBlob = (blob, name) => { window.zip = { blob, name }; };
+      filmTouch(film); filmTouch(episode); filmRender();
+    })()`);
+    await filmSaved(p);
+
+    await openPack(p, '.film-package-episode');
+    same(await p.js(`['.film-package-write', '.film-package-zip', '.film-package .film-warn'].map(s => !document.querySelector(s).hidden)`), [false, true, true], 'no folder: a ZIP');
+    same(await p.js(`[...document.querySelectorAll('.film-package .film-field')].filter(x => !x.hidden).map(x => x.querySelector('.film-label').textContent.split(':')[0])`),
+      ['Shots without an approved clip', 'Frame rate of the film', 'Long sound files for CapCut', 'Folder path on the editing computer'], 'one short episode: no question about the whole film or parts');
+    const list = () => p.js(`document.querySelector('.film-package-list').textContent`);
+    assert(!(await list()).includes('pictures of shot'), 'the pictures are those of the take: ' + await list());
+    await field(p, '.film-package', 'Long sound files', 'Write them too');
+    const download = async () => {
+      await p.js(`document.querySelector('.film-package-status').textContent = ''; window.zip = null`);
+      await p.click('.film-package-zip');
+      await p.until(`/^(Downloaded|Not finished|Stopped)/.test(document.querySelector('.film-package-status').textContent)`, 'the ZIP', 30000);
+      return packStatus(p);
+    };
+    await p.js(`window.realMix = filmMixFile; window.filmMixFile = () => ({ size: 1, stream: () => new ReadableStream({ pull() { throw new Error('mix failed'); } }) })`);
+    same(await download(), 'Not finished: capcut/dialogue.wav: the sound could not be mixed', 'a long file that fails is named');
+    same(await p.js('[!!window.zip, Object.keys(filmState.episode.exports)]'), [false, []], 'a ZIP that was not given is not remembered');
+    // the very last step fails, after every timeline is written
+    await p.js(`window.filmMixFile = realMix; window.realDownload = triggerDownloadBlob; window.triggerDownloadBlob = () => { throw new Error('no download'); }`);
+    same(await download(), 'Not finished: no download', 'a download that fails');
+    same(await p.js('Object.keys(filmState.episode.exports)'), [], 'a ZIP that was not given is not remembered');
+    await p.js('window.triggerDownloadBlob = realDownload');
+    assert((await download()).startsWith('Downloaded'), await packStatus(p));
+    same(await p.js('Object.keys(filmState.episode.exports)'), ['episode'], 'what was given is remembered');
+    // every file of the ZIP, with its sum checked; and the loudness at some seconds of the long files
+    const zip = await p.js(`(async () => {
+      const b = await window.zip.blob.arrayBuffer(), v = new DataView(b), bytes = new Uint8Array(b), files = {};
+      let end = b.byteLength - 22;
+      while (v.getUint32(end, true) !== 0x06054b50) end--;
+      let at = v.getUint32(end + 16, true);
+      for (let i = v.getUint16(end + 10, true); i > 0; i--) {
+        const length = v.getUint16(at + 28, true), local = v.getUint32(at + 42, true), size = v.getUint32(at + 20, true);
+        const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + length));
+        const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true), data = bytes.slice(start, start + size);
+        const channels = /music|effects/.test(name) ? 2 : 1, long = name.includes('/capcut/');
+        files[name] = { size, sound: crc32(data) === v.getUint32(at + 16, true), text: /[.](xml|srt|csv|txt)$/.test(name) ? new TextDecoder().decode(data) : '',
+          loud: long ? [0.1, 0.5, 0.9, 2, 2.6, 3.5].map(s => Math.round(new DataView(data.buffer).getInt16(44 + Math.round(s * 48000) * channels * 2, true) / 32767 * 1000) / 1000) : null };
+        at += 46 + length + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+      }
+      return { name: window.zip.name, folder: 'films/' + filmState.film.folder + '/', files };
+    })()`);
+    const names = Object.keys(zip.files).map(n => n.replace(zip.folder, '')).sort(), folder = names.find(n => n.endsWith('/e01.xml'))?.split('/')[0];
+    const file = name => zip.files[zip.folder + name];
+    assert(/^missed-call_\w{6}_e01_\d{4}-\d\d-\d\d_\d\d-\d\d[.]zip$/.test(zip.name), 'the name of the ZIP: ' + zip.name);
+    same(Object.keys(zip.files).filter(n => !n.startsWith(zip.folder)), [], 'inside as in the save folder');
+    same(names, [...['README.txt', 'capcut/dialogue.wav', 'capcut/effects.wav', 'capcut/music.wav', 'e01.srt', 'e01.xml', 'shot-list.csv'].map(n => `${folder}/${n}`),
+      'media/dialogue/e01_s01_sh010_ravi_v01.wav', 'media/effects/e01_s01_sh020_door_v01.wav', 'media/music/theme-theme_v01.wav', 'media/video/e01_s01_sh010_v01.mp4', 'media/video/e01_s01_sh020_v01.mp4'].sort(), 'the files');
+    same(Object.values(zip.files).filter(f => !f.sound).length, 0, 'the sums of the ZIP');
+    same(['dialogue', 'music', 'effects'].map(n => file(`${folder}/capcut/${n}.wav`).size), [44 + 4 * 96000, 44 + 4 * 192000, 44 + 4 * 192000], 'as long as the episode');
+    // at 0.1, 0.5, 0.9, 2, 2.6 and 3.5 s: a line from 0.4 to 1.4, music with 1 s of fade at both ends, a knock from 2.5
+    const near = (got, want, what) => assert(got.every((v, i) => Math.abs(v - want[i]) < 0.006), `${what}: ${got}`);
+    near(file(`${folder}/capcut/dialogue.wav`).loud, [0, 0.25, 0.25, 0, 0, 0], 'dialogue');
+    near(file(`${folder}/capcut/music.wav`).loud, [0.02, 0.1, 0.18, 0.2, 0.2, 0.1], 'music');
+    near(file(`${folder}/capcut/effects.wav`).loud, [0, 0, 0, 0, 0.125, 0], 'effects');
+    assert(file(`${folder}/README.txt`).text.includes('capcut/music.wav') && file(`${folder}/README.txt`).text.includes('at shot 1.1:'), 'the README: ' + file(`${folder}/README.txt`).text);
+    await p.shot('film-package-zip');
+
+    // another start frame since the take
+    await closePack(p);
+    await p.js(`(async () => { filmState.episode.scenes[0].shots[0].startFrame = { blobId: await picture('two'), name: 'other.png' }; filmTouch(filmState.episode); })()`);
+    await openPack(p, '.film-package-episode');
+    assert((await list()).includes('The pictures of shot 1.1') && !(await list()).includes('Shot 1.1 has changed'), 'another start frame: ' + await list());
+
+    // too large for a ZIP
+    await p.js(`filmState.film.themes[0].takes[0].seconds = 20000`);
+    assert((await download()).includes('too large for a ZIP') && !await p.js('window.zip'), await packStatus(p));
+
+    // a long file is mixed a minute at a time: the same sound over the edge of two minutes, and one that starts later
+    same(await p.js(`(async () => {
+      const blobs = new Map([['long', await getBlobRecord(await flat(125, 0.5)).then(r => r.blob || r)], ['late', new Blob([filmWavBytes(new Float32Array(48000 * 5).fill(0.25, 0, 48000 * 2).fill(0.1, 48000 * 2), 48000)], { type: 'audio/wav' })]]);
+      const piece = (id, at, from, seconds) => ({ take: { id }, at, from, seconds, gain: 1 });
+      const file = filmMixFile([piece('long', 0, 0, 125), piece('late', 119, 1, 3)], 130, 1, blobs);
+      const b = await new Response(file.stream()).arrayBuffer(), v = new DataView(b);
+      return [file.size, b.byteLength, ...[1, 59.999, 60.001, 118, 119.999, 120.001, 123, 129].map(s => Math.round(v.getInt16(44 + Math.round(s * 48000) * 2, true) / 32767 * 100) / 100)];
+    })()`), [44 + 130 * 96000, 44 + 130 * 96000, 0.5, 0.5, 0.5, 0.5, 0.75, 0.6, 0.5, 0], 'over the edges of the minutes');
+    same(p.kie.created.length, 0, 'paid tasks');
+  },
+
+  // every episode in one press, and a long episode in parts
+  async 'film-package-whole'(p) {
+    if (p.base.startsWith('file:')) return 'not used when opened as a file';
+    await p.js(`window.showDirectoryPicker = () => navigator.storage.getDirectory(); chooseFolder()`);
+    await smallFilm(p);
+    await filmShots(p, [{ seconds: 2, action: 'One.' }]);
+    const made = frames => makeMp4({ scale: 24, frames }).toString('base64');
+    await p.js(`(async () => {
+      window.clip = async (shot, b64, seconds) => ({ ...filmNewTake(), state: 'ready', saved: true, modelKey: 'kling_45', shotIds: [shot.id], cuts: { [shot.id]: { in: 0, out: seconds, sure: true } },
+        blobId: await saveBlob(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: 'video/mp4' }), 'video') });
+      const { film, episode } = filmState, scene = episode.scenes[0], theme = filmNewSound('Theme', 'veena');
+      theme.takes.push(Object.assign(filmNewVoiceTake(), { state: 'ready', saved: true, seconds: 3, modelKey: 'file', blobId: await saveBlob(new Blob([filmWavBytes(new Float32Array(48000 * 3), 48000)], { type: 'audio/wav' }), 'audio') }));
+      film.themes.push(theme);
+      scene.takes.push(await clip(scene.shots[0], '${made(48)}', 2));
+      // a second episode, which is not open, with the same theme
+      const second = filmNewEpisode(film.id, 'Part 2'), there = filmNewScene('There'), shot = Object.assign(filmNewShot(), { seconds: 3, action: 'Two.' });
+      there.shots.push(shot);
+      there.takes.push(await clip(shot, '${made(72)}', 3));
+      second.scenes.push(there);
+      for (const [e, s] of [[episode, scene.shots[0]], [second, shot]]) e.audio.music.push(Object.assign(filmNewCue(), { themeId: theme.id, fromShotId: s.id, toShotId: s.id }));
+      film.kind = 'series';
+      const third = filmNewEpisode(film.id, 'Part 3');
+      film.episodeIds.push(second.id, third.id);
+      for (const e of [second, third]) filmState.sums.set(e.id, filmSum(e));
+      filmState.dirty.add(film).add(episode).add(second).add(third);
+      await filmSave();
+      filmRender();
+    })()`);
+    await filmSaved(p);
+
+    await openPack(p, '.film-package-episode');
+    await field(p, '.film-package', 'What to export', 'The whole film');
+    await p.until(`document.querySelector('.film-package-status').textContent === '2 shots, 5 s, 2 episodes.'`, 'what the film would hold');
+    await field(p, '.film-package', 'Long sound files', 'Write them too');
+    const empty = 'No shots, so there is no package of it';
+    assert((await p.js(`document.querySelector('.film-package-list').textContent`)).includes('Episode 3: ' + empty), 'an episode without shots is said');
+    const said = await writePack(p);
+    assert(said.startsWith('2 packages written into') && said.includes('3 new media files, 0 there already'), said);
+    assert((await p.js(`document.querySelector('.film-package-list').textContent`)).includes('e03: ' + empty), 'and said again after writing');
+    const files = await packFiles(p), names = Object.keys(files).sort();
+    const [one, two] = ['e01', 'e02'].map(code => names.find(n => n.endsWith(`/${code}.xml`))?.split('/')[0]);
+    assert(one && two, 'a package of each episode: ' + names);
+    same(names.filter(n => n.startsWith('media/')), ['media/music/theme-theme_v01.wav', 'media/video/e01_s01_sh010_v01.mp4', 'media/video/e02_s01_sh010_v01.mp4'], 'the theme once');
+    same([one, two].map(f => ['dialogue', 'music', 'effects'].map(n => files[`${f}/capcut/${n}.wav`]?.size)), [[192044, 384044, 384044], [288044, 576044, 576044]], 'the long files in the folder');
+    const order = names.find(n => /^film_.*[.]txt$/.test(n));
+    assert(order && files[order].text.includes(`1. ${one}`) && files[order].text.includes(`2. ${two} - Part 2`), 'the order: ' + names);
+    const kept = await p.js(`filmGetAll('episodes').then(all => filmState.film.episodeIds.slice(0, 2).map(id => all.find(e => e.id === id)).map(e => [e.code, Object.keys(e.exports), e.scenes[0].takes[0].fileName]))`);
+    same(kept, [['e01', ['episode'], 'e01_s01_sh010_v01.mp4'], ['e02', ['episode'], 'e02_s01_sh010_v01.mp4']], 'what each episode remembers');
+    same(await p.js('[filmState.episode.title, filmState.film.themes[0].takes[0].fileName]'), ['', 'theme-theme_v01.wav'], 'the open episode stays open');
+
+    // the episode again, but now longer than one timeline should be
+    await closePack(p);
+    await p.js(`(async () => {
+      const first = filmState.episode.scenes[0], second = filmNewScene('Later'), shot = Object.assign(filmNewShot(), { seconds: 700, action: 'Long.' });
+      first.shots[0].seconds = 700;
+      first.takes = [await clip(first.shots[0], '${made(24 * 700)}', 700)];
+      second.shots.push(shot);
+      second.takes.push({ ...await clip(shot, '${made(24 * 700)}', 700), base: 'other words' });
+      filmState.episode.scenes.push(second);
+      filmState.episode.audio.music = [];
+      filmTouch(filmState.episode); filmRender();
+    })()`);
+    await filmSaved(p);
+    await openPack(p, '.film-package-episode');
+    await field(p, '.film-package', 'A long episode', 'Parts');
+    const cut = await writePack(p);
+    assert(cut.startsWith('2 packages written into'), cut);
+    const after = await packFiles(p), parts = [1, 2].map(n => Object.keys(after).find(x => x.endsWith(`/e01_p${n}.xml`)));
+    assert(parts[0] && parts[1], 'two parts: ' + Object.keys(after));
+    same(await p.js(`${JSON.stringify(parts.map(x => after[x].text))}.map(xml => [...new DOMParser().parseFromString(xml, 'text/xml').querySelector('video > track').querySelectorAll('clipitem')]
+      .map(x => [x.querySelector('name').textContent, x.querySelector('start').textContent, x.querySelector('end').textContent]))`),
+      [[['e01_s01_sh010_v02.mp4', '0', '16800']], [['e01_s02_sh010_v01.mp4', '0', '16800']]], 'a part for each scene, each from 0');
+    same(await p.js('Object.keys(filmState.episode.exports)'), ['episode'], 'one memory for all the parts');
+    same(Object.keys(after).filter(n => /^film_/.test(n)).length, 1, 'no order file for one episode');
+    const readme = (all, xml) => all[xml.replace(/[^/]+$/, 'README.txt')].text;
+    same(parts.map(x => [readme(after, x).includes('This is the first export'), readme(after, x).includes('has changed since its take')]), [[false, false], [false, true]], 'each part: compared with the last export, and told of its own shots');
+
+    // the parts again, after the cut between them has moved: a shot goes to another part, it is not removed
+    const twoParts = async (first, second) => {
+      await closePack(p);
+      await p.js(`{ const [a, b, c] = filmState.episode.scenes; a.takes = []; b.takes = []; a.shots[0].seconds = ${first}; b.shots[0].seconds = ${second};
+        if (!c) { const scene = filmNewScene('Last'); scene.shots.push(Object.assign(filmNewShot(), { seconds: 700 })); filmState.episode.scenes.push(scene); }
+        filmTouch(filmState.episode); filmRender(); }`);
+      await filmSaved(p);
+      const known = new Set(Object.keys(await packFiles(p)));
+      await openPack(p, '.film-package-episode');
+      await field(p, '.film-package', 'A long episode', 'Parts');
+      await writePack(p);
+      const all = await packFiles(p);
+      return [1, 2].map(n => readme(all, Object.keys(all).find(x => !known.has(x) && x.endsWith(`/e01_p${n}.xml`))));
+    };
+    await twoParts(700, 400);
+    const moved = await twoParts(900, 400);
+    same(moved.map(x => [x.includes('Removed:'), x.includes('Now in part 2: s02_sh010'), x.includes('(of the whole episode)')]), [[false, true, true], [false, true, true]], 'a moved cut between parts: ' + moved[0]);
+
+    // the whole film, from the list of episodes and from an episode that has no shots
+    await closePack(p);
+    const orders = async () => Object.keys(await packFiles(p)).filter(n => /^film_.*[.]txt$/.test(n)).length;
+    await p.js(`filmGoEpisode('')`);
+    await p.until(`!!document.querySelector('.film-package-film')`, 'the list of episodes');
+    await openPack(p, '.film-package-film');
+    await writePack(p);
+    assert((await packStatus(p)).startsWith('2 packages written into'), await packStatus(p));   // the third episode has no shots
+    await closePack(p);
+    await p.js(`filmGoEpisode(filmState.film.episodeIds[2])`);
+    await p.until(`filmState.episode?.title === 'Part 3'`, 'the episode without shots');
+    await openPack(p, '.film-package-episode');
+    await writePack(p);
+    same(await orders(), 3, 'an order file is not written over');
+    same(p.kie.created.length, 0, 'paid tasks');
+  },
+
   async 'music-answer'(p) {
     await p.click('.studio-btn[data-studio="video"]');
     await p.js(`selectVidModel('music_v6')`);
@@ -2340,6 +2820,15 @@ Object.assign(TESTS, {
     await p.until(`filmState.episode.scenes[0].takes[0].saved`, 'the clip to be saved');
     await p.until(`document.querySelector('${card(1)} .film-lip-send')?.textContent === 'Lip-sync · about 40 credits'`, 'the price on the button');
 
+    // the clip's own sound is off under our voice until the user says otherwise
+    const quiet = () => p.js(`filmPlayItems(filmState.film, filmState.episode.scenes)[0].quiet`);
+    const setSound = v => p.js(`(() => { const s = document.querySelector('${card(1)} .film-clip-sound'); s.value = '${v}'; s.dispatchEvent(new Event('change')); })()`);
+    await p.until(`!!document.querySelector('${card(1)} .film-clip-sound')`, 'the setting of the clip sound');
+    same(await quiet(), true, 'off by itself');
+    await setSound('on');
+    same(await quiet(), false, 'on when the user says so');
+    await setSound('');
+
     // the line must not run past the clip, and two people in a picture are refused: nothing is sent
     const send = () => p.js(`Promise.race([filmSendLip({ filmId: filmState.film.id, episodeId: filmState.episode.id, sceneId: filmState.episode.scenes[0].id, takeId: filmState.episode.scenes[0].takes[0].id }).then(r => r.error || ''),
       new Promise(resolve => testSetTimeout(() => resolve('it was taken'), 5000))])`);
@@ -2438,6 +2927,14 @@ Object.assign(TESTS, {
     await p.js(`(() => { const e = filmState.episode, first = e.scenes[0].shots[0]; e.audio.music[0].fromShotId = e.audio.music[0].toShotId = first.id; filmMoveShot(e.scenes[0], first.id, 1); filmTouch(e); filmRender(); })()`);
     same(await cueAt(), ['The phone buzzes.'], 'the cue after its shot moved');
     await p.until(`document.querySelector('.film-cue select option:checked') && [...document.querySelectorAll('.film-cue select')][1].selectedOptions[0].text.startsWith('1.2 ')`, 'the number of its shot');
+
+    // deleting the last shot of a cue leaves the music on the others
+    await p.js(`(() => { const e = filmState.episode, s = e.scenes[0]; e.audio.music[0].fromShotId = s.shots[0].id; e.audio.music[0].toShotId = s.shots[1].id;
+      s.shots.push(Object.assign(filmNewShot(), { action: 'Gone soon.' })); e.audio.music[0].toShotId = s.shots[2].id; filmTouch(e); filmRender(); })()`);
+    await p.until(`!!document.querySelector('.film-shot:nth-child(3)')`, 'the third shot');
+    await p.click('.film-shot:nth-child(3) button[aria-label="Delete the shot"]');
+    await p.until('filmState.episode.scenes[0].shots.length === 2', 'the shot to go');
+    same((await cueAt()).length, 2, 'the cue after its last shot was deleted');
 
     // an effect that Kie cannot make costs nothing; a file of one's own costs nothing either
     await p.click('.film-add-effect');

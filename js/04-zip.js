@@ -12,8 +12,9 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
-function crc32(bytes) {
-  let c = 0xffffffff;
+// `before`: the sum of the pieces in front, for a file that is read in pieces
+function crc32(bytes, before = 0) {
+  let c = before ^ 0xffffffff;
   for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
@@ -27,8 +28,8 @@ function buildZipBlob(files) {
   for (const f of files) {
     const nameBytes = enc.encode(f.name);
     const data = f.data;
-    const crc = crc32(data);
-    const size = data.length;
+    const crc = f.crc ?? crc32(data);   // `data` may be a Blob, then its sum comes with it
+    const size = data.size ?? data.length;
 
     const lh = new ArrayBuffer(30 + nameBytes.length);
     const lv = new DataView(lh);

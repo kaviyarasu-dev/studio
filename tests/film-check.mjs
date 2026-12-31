@@ -3,6 +3,7 @@
 // and one very long film.
 import vm from 'node:vm';
 import { ROOT, read, report } from './load.mjs';
+import { makeMp4 } from './mp4.mjs';
 
 const text = read('js/20-film-data.js');
 const from = text.indexOf('/* ===== FILM HELPERS'), to = text.indexOf('/* ===== END FILM HELPERS');
@@ -10,6 +11,10 @@ if (from < 0 || to < 0) throw new Error('js/20-film-data.js: a marker of the fil
 let ids = 0;
 const site = vm.createContext({ uid: prefix => `${prefix}_${++ids}`, structuredClone });
 vm.runInContext(text.slice(from, to), site, { filename: '20-film-data.js' });
+// the edit package has its plain helpers in a file of its own
+const pack = read('js/30-film-package.js'), start = pack.indexOf('/* ===== FILM PACKAGE HELPERS'), end = pack.indexOf('/* ===== END FILM PACKAGE HELPERS');
+if (start < 0 || end < 0) throw new Error('js/30-film-package.js: a marker of the package helpers is missing');
+vm.runInContext(pack.slice(start, end), site, { filename: '30-film-package.js' });
 const F = name => vm.runInContext(name, site);
 
 const problems = [];
@@ -525,10 +530,12 @@ same(F('filmCopyEpisode')({ ...episodeOf(sceneOf(shot())), advice: { problems: [
   same([talk(scene), talk({ ...scene, shots: [{ ...scene.shots[0], seconds: 3 }] })], [true, false], 'the hint about the made voice');
   same(F('filmBoard')({ ...scene, voices: [take('a', { credits: 3 }), take('b', { credits: 4 })] }, Date.now()).credits, 7, 'voices count on the board');
 
-  // Play: our voice is heard, and a clip is silent only where our voice stands in for its mouth
+  // Play: our voice is heard, and a clip is silent where our voice stands in for its sound
   const seen = line({ id: 'l', way: 'lipsync' }), made = { ...F('filmNewTake')(), id: 'k', state: 'ready', cuts: { s: { in: 0, out: 2 } }, shotIds: ['s'] };
   const played = d => F('filmPlayItems')(f, [{ ...scene, takes: [made], shots: [{ ...scene.shots[0], dialogue: [d] }] }])[0];
-  same([played(seen).voices.map(t => t.id), played(seen).quiet, played(said).quiet, played(line({ id: 'l', way: 'native' })).voices.length], [['b'], true, false, 0], 'voices and clip sound in Play');
+  same([played(seen).voices.map(t => t.id), played(seen).quiet, played(said).quiet, played(line({ id: 'l', way: 'native' })).voices.length], [['b'], true, true, 0], 'voices and clip sound in Play');
+  const own = (clipSound, lines) => F('filmPlayItems')(f, [{ ...scene, takes: [{ ...made, clipSound }], shots: [{ ...scene.shots[0], dialogue: lines }] }])[0].quiet;
+  same([own('on', [seen]), own('off', []), own('', []), own('', [seen, line({ id: 'n', line: 'Mine.', way: 'native' })])], [false, true, false, false], 'the setting of a take, and a line the clip says itself');
 
   // Claude writes the shots again: the same words keep their take, other words do not
   const before = [said, line({ id: 'z', line: 'Gone.' })];
@@ -540,6 +547,20 @@ same(F('filmCopyEpisode')({ ...episodeOf(sceneOf(shot())), advice: { problems: [
   same([copy.voices.length, copy.shots[0].dialogue[0].id === 'l', copy.shots[0].dialogue[0].approvedTakeId], [0, false, ''], 'a copy has no paid takes');
   const filled = F('filmWholeEpisode')({ scenes: [{ shots: [] }, { voices: [{ id: 'v' }] }] });
   same([filled.scenes[0].voices, filled.scenes[1].voices[0].state], [[], 'waiting'], 'films from before the voices');
+}
+
+/* ---------- music when shots move or go ---------- */
+{
+  const ids = ['a', 'b', 'c', 'd'];
+  const ends = (change, from = 'a', to = 'c') => {
+    const e = { scenes: [{ ...sceneOf(...ids.map(id => shot({ id }))) }], audio: { music: [{ fromShotId: from, toShotId: to }], effects: [] } };
+    F('filmKeepCues')(e, () => change(e.scenes[0]));
+    return [e.audio.music[0].fromShotId, e.audio.music[0].toShotId];
+  };
+  const drop = (...gone) => s => { s.shots = s.shots.filter(x => !gone.includes(x.id)); };
+  const order = text => s => { s.shots = [...text].map(id => s.shots.find(x => x.id === id)); };
+  same([ends(drop('c')), ends(drop('a')), ends(drop('b')), ends(drop('a', 'b', 'c'))], [['a', 'b'], ['b', 'c'], ['a', 'c'], ['a', 'c']], 'the ends of a cue after a shot is removed');
+  same([ends(order('cabd')), ends(order('acbd')), ends(order('abdc'))], [['c', 'a'], ['a', 'c'], ['a', 'c']], 'the ends of a cue after shots are moved');
 }
 
 /* ---------- lip-sync ---------- */
@@ -562,6 +583,10 @@ same(F('filmCopyEpisode')({ ...episodeOf(sceneOf(shot())), advice: { problems: [
     why(scene({}, { voices: [] }), clip()).includes('voice of the line first'),
     why(scene(), clip({ blobId: '' })).includes('Save the clip')
   ], [true, true, true, true, true, true], 'what a lip-sync refuses');
+
+  const kling = line({ id: 'l2', line: 'Naan.', way: 'native' });
+  same([why(scene({ dialogue: [line(), kling] }), clip()).includes('lip-sync would lose it'), why(scene({ dialogue: [line(), { ...kling, way: '' }] }), clip()).includes('lip-sync would lose it'),
+    why(scene({ dialogue: [line(), { ...kling, onScreen: false }] }), clip())], [true, true, ''], 'a line the clip says itself is not lost');
 
   // where the line starts decides how long the shot has to be
   const needs = talkAt => F('filmShotNeeds')(f, scene({ seconds: 3, talkAt }), scene({ seconds: 3, talkAt }).shots[0]);
@@ -623,6 +648,198 @@ same(F('filmCopyEpisode')({ ...episodeOf(sceneOf(shot())), advice: { problems: [
   same([old.audio, F('filmWholeEpisode')({ audio: { effects: [{ shotId: 'x' }] } }).audio.effects[0].gain], [{ music: [], effects: [] }, 0.8], 'an episode from before the sounds');
   same(F('filmCopyEpisode')(e, 'Copy').audio, { music: [], effects: [] }, 'a copy has no cues');
   same(F('filmUses')(e, 'theme', 'th'), 1, 'where a theme is used');
+}
+
+/* ---------- the edit package: an MP4 ---------- */
+{
+  const info = more => F('filmMp4Info')(new Blob([makeMp4(more)]));
+  for (const [scale, tick, fps] of [[24, 1, 24], [25, 1, 25], [30000, 1001, 29.97], [24000, 1001, 23.976]]) {
+    const read = await info({ scale, tick, frames: 120, width: 1920, height: 1080, channels: 1, codec: 'hvc1' });
+    same([F('filmRateOf')(read.video.fps), read.video.width, read.video.height, read.video.frames, read.video.codec, read.video.steady, read.audio.channels, read.audio.rate, Math.round(read.video.seconds * 100)],
+      [fps, 1920, 1080, 120, 'hvc1', true, 1, 48000, Math.round(12000 * tick / scale)], `an MP4 of ${fps} frames a second`);
+  }
+  same([(await info({ soundFirst: true })).video.width, (await info({ channels: 0 })).audio, (await info({ runs: [[10, 1], [10, 2]] })).video.steady], [1280, undefined, false], 'sound first, no sound, uneven frames');
+  same([await F('filmMp4Info')(new Blob(['not a film at all'])), await info({ frames: 0 }), await F('filmMp4Info')(new Blob([]))], [null, null, null], 'what is no MP4 that says how it is');
+  same([23.976, 24, 29.97, 30, 24.001, 15.2].map(F('filmRateOf')), [23.976, 24, 29.97, 30, 24, 15], 'the usual rates');
+  same([F('filmRate')(29.97).timebase, F('filmRate')(29.97).ntsc, Math.round(F('filmRate')(23.976).fps * 1000), F('filmRate')(25).ntsc], [30, true, 23976, false], 'a rate as the timeline writes it');
+}
+
+/* ---------- the edit package: numbers and names ---------- */
+{
+  const f = film({ episodeIds: ['one', 'two'] }), three = () => [shot(), shot(), shot()];
+  const e = episodeOf(sceneOf(...three()), sceneOf(shot()));
+  e.id = 'two';
+  const codes = () => e.scenes.map(s => s.shots.map(x => x.code.replace(/^s\d+_sh/, '')).join(' '));
+  F('filmGiveCodes')(f, e);
+  same([e.code, e.scenes.map(s => s.code), codes()], ['e02', ['s01', 's02'], ['010 020 030', '010']], 'the first numbers');
+  const [a, , c] = e.scenes[0].shots;
+  e.scenes[0].shots.splice(1, 1, shot());
+  e.scenes[0].shots.unshift(shot());
+  e.scenes[0].shots.push(shot());
+  F('filmGiveCodes')(f, e);
+  same([codes()[0], a.code, c.code], ['005 010 021 030 040', 's01_sh010', 's01_sh030'], 'shots between, before and after; the 020 of a removed shot is not given again');
+  e.scenes.reverse();
+  e.scenes.unshift(sceneOf(shot()));
+  F('filmGiveCodes')(f, e);
+  same(e.scenes.map(s => s.code), ['s03', 's02', 's01'], 'a scene keeps its number, and a new one gets one nothing had');
+  const other = { ...episodeOf(sceneOf(shot())), id: 'one' };
+  F('filmGiveCodes')(f, other, 'no such scene');
+  same([other.code, other.scenes[0].shots[0].code], ['e01', ''], 'only the scene that goes out');
+  same([F('filmSpanCode')('s02_sh030', 's02_sh050'), F('filmSpanCode')('s01_sh010', 's01_sh010'), F('filmSpanCode')('s02_sh030', 's03_sh010')], ['s02_sh030-050', 's01_sh010', 's02_sh030-s03_sh010'], 'the number of a file with several shots');
+  same([F('filmSlug')('Meena’s Phone!'), F('filmSlug')('மீனா'), F('filmSlug')('Café 2'), F('filmSlug')('a'.repeat(20) + ' b', 21)], ['meena-s-phone', '', 'cafe-2', 'a'.repeat(20)], 'names of files');
+  const copy = F('filmCopyEpisode')(e, 'Copy');
+  same([copy.code, copy.codes.length, copy.scenes[0].code, copy.scenes[0].shots[0].code], ['', 0, '', ''], 'a copy gets numbers of its own');
+}
+
+/* ---------- the edit package: the timeline ---------- */
+{
+  const meena = { id: 'm', name: 'Meena', voice: { voice: 'Sarah' }, outfits: [{ id: 'usual', name: 'Usual', voice: null }] };
+  const f = film({ cast: [meena], episodeIds: ['ep'], title: 'Tom & <Jerry>' });
+  const ready = (id, seconds) => ({ ...F('filmNewVoiceTake')(), id, state: 'ready', seconds });
+  const sound = (name, seconds) => ({ ...F('filmNewSound')(name, 'x'), takes: [ready(name, seconds)] });
+  const theme = sound('theme', 60), tone = sound('tone', 5);
+  f.themes = [theme];
+  f.places = [{ ...F('filmNewPlace')('Room'), id: 'room', tone }];
+  const line = (id, text, more) => ({ ...F('filmNewLine')(), id, castId: 'm', line: text, onScreen: false, ...more });
+  const clip = (id, shotIds, cuts) => ({ ...F('filmNewTake')(), id, state: 'ready', shotIds, cuts: Object.fromEntries(shotIds.map((s, i) => [s, { in: cuts[i], out: cuts[i + 1], sure: true }])) });
+  const e = episodeOf(
+    { ...sceneOf(shot({ id: 'a', seconds: 3, action: 'A & B', dialogue: [line('l1', '[whispers] Who is this?')], approvedTakeId: 'g' }), shot({ id: 'b', seconds: 2 }), shot({ id: 'c', seconds: 2 })), id: 's1', placeId: 'room',
+      takes: [clip('g', ['a', 'b', 'c'], [0, 3, 5, 7])], voices: [{ ...ready('v1', 4), lineId: 'l1' }] },
+    { ...sceneOf(shot({ id: 'd', seconds: 2, dialogue: [line('l2', 'Me.'), line('l3', 'Nobody made this.')] }), shot({ id: 'e', seconds: 1.5 })), id: 's2',
+      takes: [clip('k', ['d'], [1, 4])], voices: [{ ...ready('v2', 1), lineId: 'l2' }] });
+  e.id = 'ep';
+  e.audio = {
+    music: [{ ...F('filmNewCue')(), themeId: theme.id, fromShotId: 'b', toShotId: 'd', fadeIn: 1, fadeOut: 2 }],
+    effects: [{ ...F('filmNewEffect')(), ...sound('door', 1), shotId: 'd', offset: 0.5 }]
+  };
+  const infos = new Map([['g', { video: { seconds: 6.5, fps: 24 } }], ['k', { video: { seconds: 8, fps: 25 } }]]);
+  const items = F('filmFitItems')(F('filmPlayItems')(f, e.scenes), infos);
+  same(items.map(x => [x.from, x.seconds]), [[0, 3], [3, 2], [5, 1.5], [1, 3], [0, 1.5]], 'a shot is not longer than its file');
+  same(F('filmCommonRate')(items, infos), 24, 'the rate of most seconds');
+
+  F('filmGiveCodes')(f, e);
+  const all = F('filmTimeline')(f, e, items);
+  same([all.seconds, all.shots.map(x => x.at), all.lines.map(l => [l.line.id, l.from, l.to, !!l.voice, l.missing])],
+    [11, [0, 3, 5, 6.5, 9.5], [['l1', 0.4, 4.4, true, false], ['l2', 6.9, 7.9, true, false], ['l3', 6.5, 9.5, false, true]]], 'where shots and lines are');
+  same(all.sounds.map(s => [s.kind, s.at, s.from, s.seconds]), [['music', 3, 0, 6.5], ['effects', 7, 0, 1], ['tone', 0, 0, 5], ['tone', 5, 0, 1.5]], 'where the sounds are; a room tone is laid again');
+  const one = F('filmTimeline')(f, e, items, 's2');
+  same([one.seconds, one.shots.map(x => x.at), one.sounds.map(s => [s.kind, s.at, s.from, s.seconds])], [4.5, [0, 3], [['music', 0, 3.5, 3], ['effects', 0.5, 0, 1]]], 'one scene: music goes on from where it is');
+  const fades = timeline => timeline.sounds.filter(s => s.kind === 'music').map(s => [s.fadeIn, s.fadeOut]);
+  same([fades(all), fades(one), fades(F('filmTimeline')(f, e, items, 's1'))], [[[1, 2]], [[0, 2]], [[1, 0]]], 'no fade where a scene cuts into or off the music');
+  const labels = ['a', 'b', 'd', 'x'].map(id => F('filmShotLabel')(e, id));
+  same(labels, ['1.1', '1.2', '2.1', '?'], 'the place of a shot');
+
+  // parts of a long episode are cut between scenes: here 6.5 s and 4.5 s of picture
+  same([20, 11, 10.9, 1].map(most => F('filmPackParts')(items, most)), [[['s1', 's2']], [['s1', 's2']], [['s1'], ['s2']], [['s1'], ['s2']]], 'a part is not longer than asked, unless one scene is');
+  same(F('filmPackParts')([]), [], 'no shots, no parts');
+  same([F('filmTimeline')(f, e, items, ['s2']), F('filmTimeline')(f, e, items, ['s1', 's2'])], [one, all], 'a list of scenes');
+
+  const needs = F('filmMediaList')(f, e, all);
+  same(needs.map(n => [n.take.id, n.kind, n.base]), [['g', 'video', 'e01_s01_sh010-030'], ['k', 'video', 'e01_s02_sh010'], ['v1', 'dialogue', 'e01_s01_sh010_meena'], ['v2', 'dialogue', 'e01_s02_sh010_meena'],
+    ['theme', 'music', 'theme-theme'], ['door', 'effects', 'e01_s02_sh010_door'], ['tone', 'tones', 'tone-tone']], 'every file once, and its name');
+
+  const media = new Map(needs.map(n => [n.take.id, n.kind === 'video'
+    ? { name: n.take.id + '.mp4', url: n.take.id + '.mp4', rate: F('filmRate')(n.take.id === 'g' ? 24 : 25), frames: n.take.id === 'g' ? 156 : 200, width: 1280, height: 720, channels: 2 }
+    : { name: n.take.id + '.wav', url: n.take.id + '.wav', seconds: n.take.seconds, channels: n.kind === 'dialogue' ? 1 : 2 }]));
+  const clips = xml => [...xml.matchAll(/<clipitem id="([^"]+)">([\s\S]*?)<\/clipitem>/g)].map(([, id, body]) => {
+    const n = tag => Number(body.match(new RegExp(`<${tag}>(-?\\d+)</${tag}>`))[1]);
+    return { id, name: body.match(/<name>(.*?)<\/name>/)[1], enabled: body.includes('<enabled>TRUE'), start: n('start'), end: n('end'), in: n('in'), out: n('out'), duration: n('duration'), file: body.match(/<file id="([^"]+)"/)[1], body };
+  });
+  const videoOf = xml => clips(xml.split('<numOutputChannels>')[0]);
+  for (const rate of [23.976, 24, 25, 29.97, 30, 60]) {
+    const r = F('filmRate')(rate), shown = videoOf(F('filmXml')({ name: 'x', rate: r, width: 1280, height: 720, timeline: all, media }).xml);
+    same([shown.length, shown.slice(1).every((x, i) => x.start === shown[i].end), shown[0].start, shown.at(-1).end], [4, true, 0, Math.round(9.5 * r.fps)], `no gap and no overlap between the shots at ${rate}`);
+  }
+  const { xml, tracks } = F('filmXml')({ name: f.title, rate: F('filmRate')(24), width: 1280, height: 720, timeline: all, media });
+  const video = videoOf(xml), every = clips(xml);
+  same(video.map(x => [x.name, x.start, x.end, x.in, x.out, x.file]), [['g.mp4', 0, 72, 0, 72, 'file-1'], ['g.mp4', 72, 120, 72, 120, 'file-1'], ['g.mp4', 120, 156, 120, 156, 'file-1'], ['k.mp4', 156, 228, 25, 100, 'file-2']],
+    'three pieces of one file, and a 25 fps clip in a 24 fps film counts its own frames');
+  same([(xml.match(/<pathurl>g\.mp4</g) || []).length, (xml.match(/<file id="file-1"\/>/g) || []).length > 0], [1, true], 'a file is written in full once');
+  same(every.filter(x => x.name === 'g.mp4').length, 9, 'picture and two channels of sound for each piece');
+  same([every.filter(x => x.name === 'g.mp4' && !x.body.includes('<mediatype>video</mediatype><trackindex>1')).length, every.filter(x => x.name === 'g.mp4' && !x.enabled).length], [0, 2], 'the sound is linked to its picture; off under our voice');
+  same([every.find(x => x.name === 'theme.wav').body.includes('<value>0.35</value>'), every.find(x => x.name === 'v1.wav').body.includes('<filter>'), every.filter(x => x.name === 'v2.wav').length], [true, false, 1], 'the volume of music; a voice is one channel');
+  same(tracks, ['V1: the clips', 'V2: empty, for patches', 'A1-A2: sound of the clips', 'A3-A4: dialogue', 'A5-A6: music', 'A7-A8: effects', 'A9-A10: room tone'], 'what the tracks hold');
+  same([(xml.match(/<track>/g) || []).length, (xml.match(/<marker>/g) || []).length, xml.includes('<name>Tom &amp; &lt;Jerry&gt;</name>'), xml.includes('A &amp; B'), /&(?!amp;|lt;|gt;|quot;)/.test(xml)], [12, 5, true, true, false], 'tracks, markers, and names that cannot break the XML');
+  media.delete('k');
+  same(videoOf(F('filmXml')({ name: 'x', rate: F('filmRate')(24), width: 1280, height: 720, timeline: all, media }).xml).length, 3, 'a clip without a file is left as a gap');
+
+  // a sound is never longer on the timeline than its file, wherever it starts
+  const long = [];
+  for (let at = 0; at < 2; at += 0.013) {
+    for (const seconds of [1.01, 1.02, 0.99]) {
+      const timeline = { seconds: 9, shots: [], lines: [{ voice: { id: 'v', seconds }, from: at }], sounds: [] };
+      const [x] = clips(F('filmXml')({ name: 'x', rate: F('filmRate')(24), width: 1, height: 1, timeline, media: new Map([['v', { name: 'v.wav', url: 'v.wav', seconds, channels: 1 }]]) }).xml);
+      if (x.end - x.start !== x.out - x.in || x.out > x.duration) long.push([at, seconds, x.end - x.start, x.out - x.in]);
+    }
+  }
+  same(long.slice(0, 3), [], 'the length of a sound');
+
+  // two voices at once go on two tracks
+  const both = { ...all, lines: [{ voice: all.lines[0].voice, from: 1 }, { voice: all.lines[1].voice, from: 1.5 }] };
+  const trackOf = F('filmXml')({ name: 'x', rate: F('filmRate')(24), width: 1280, height: 720, timeline: both, media }).xml.split('<audio>\n<numOutputChannels>')[1].split('<track>').slice(1);
+  same([trackOf[2].includes('v1.wav'), trackOf[3].includes('v2.wav')], [true, true], 'lines that overlap');
+
+  const warned = F('filmPackWarnings')(f, e, all, new Map([['g', { video: { fps: 24, width: 1280, height: 720, steady: true, codec: 'avc1' } }], ['k', { video: { fps: 25, width: 640, height: 360, steady: false, codec: 'hev1' } }]]), new Set(['g', 'k']), F('filmRate')(24));
+  same(warned.map(w => w.split(/[:;,]/)[0]), ['No clip', 'Not approved', 'A line without its voice', 'Another frame rate than 24', 'Uneven frame times', 'HEVC video', 'Smaller than the 1080p of the film'], 'what the user is told');
+  same(warned[1], 'Not approved; the newest ready clip is used: shot 1.2, 1.3, 2.1', 'which shots');
+
+  const list = F('filmShotList')({ film: f, episode: e, timeline: all, media, rate: F('filmRate')(24) }).split('\r\n');
+  same([list[0].startsWith('\uFEFFepisode,scene,shot,'), list.length, list[1].startsWith('e01,s01,s01_sh010,00:00:00:00,00:00:03:00,3,g.mp4,0,3,24,A & B,')], [true, 7, true], 'the shot list');
+}
+
+/* ---------- the edit package: subtitles, the list of changes, addresses ---------- */
+{
+  const readme = subtitles => F('filmReadme')({ title: 't', what: 'w', date: 'd', base: 'e01', rate: F('filmRate')(24), seconds: 1, shots: 1, tracks: [], fades: [], news: [], warnings: [], subtitles });
+  same([readme(true).includes('e01.srt'), readme(false).includes('.srt'), readme(false).includes('no subtitle file')], [true, false, true], 'a README without lines asks for no subtitles');
+  const capcut = more => F('filmReadme')({ title: 't', what: 'w', date: 'd', base: 'e01', rate: F('filmRate')(24), seconds: 1, shots: 1, tracks: [], fades: [], news: [], warnings: [], subtitles: true, ...more });
+  same([readme(true).includes('capcut/dialogue.wav'), readme(true).includes('“Long sound files for CapCut”')], [false, true], 'without the long files, the README says how to get them');
+  const long44 = capcut({ long: true, muted: ['1.1', '2.3'] });
+  same([long44.includes('capcut/dialogue.wav, capcut/music.wav and capcut/effects.wav at 0:00'), long44.includes('at shot 1.1, 2.3:'), capcut({ long: true }).includes('Mute')], [true, true, false], 'with them: where they go, and which clips to mute');
+
+  const hand = capcut({ gaps: ['1.3 (2 s)'], parted: true });
+  same([hand.includes('2. Where there is no clip') && hand.includes('shot 1.3 (2 s).'), hand.includes('only where the "out" of one is the "in" of the next'), hand.includes('(of the whole episode)'), capcut().includes('no clip')],
+    [true, true, true, false], 'by hand: gaps, pieces of one file, and what a part compares with');
+
+  // the loudness in a mixed file is the loudness Play has
+  const wrong = [];
+  for (const [at, seconds, fadeIn, fadeOut] of [[2, 10, 1, 2], [0, 3, 0, 0], [5, 4, 3, 3], [1, 8, 0, 8], [0, 130, 61, 1]]) {
+    const piece = { at, seconds, gain: 0.35, fadeIn, fadeOut };
+    for (const [from, to] of [[0, 60], [60, 120], [3, 7]]) {
+      const points = F('filmGainPoints')(piece, from, to);
+      for (let t = Math.max(from, at); t <= Math.min(to, at + seconds); t += 0.05) {
+        const i = points.findIndex(p => p[0] >= t - from - 1e-9), [t1, v1] = points[i], [t0, v0] = points[i - 1] || points[i];
+        const mixed = t1 > t0 ? v0 + (v1 - v0) * (t - from - t0) / (t1 - t0) : v1;
+        const played = F('filmSoundGain')({ gain: 0.35, from: at, to: at + seconds, fadeIn, fadeOut }, t);
+        if (Math.abs(mixed - played) > 1e-6) wrong.push([at, seconds, fadeIn, fadeOut, t, mixed, played]);
+      }
+    }
+  }
+  same(wrong.slice(0, 3), [], 'fades of a long sound file');
+  same(F('filmPictureKeys')([{ blobId: 'a' }, { id: 'b' }, { remoteUrl: 'u' }, {}]), ['a', 'b', 'u', ''], 'which pictures a take was made with');
+  const line = (text, from, to) => ({ line: { line: text }, from, to });
+  const srt = F('filmSrt')([line('Third', 30, 45), line('[sighs] First', 0.4, 0.6), line('Second', 1, 3)]);
+  same(srt, '1\n00:00:00,400 --> 00:00:01,400\nFirst\n\n2\n00:00:01,400 --> 00:00:03,000\nSecond\n\n3\n00:00:30,000 --> 00:00:37,000\nThird\n', 'at least 1 s, at most 7 s, never two at once, without tags');
+  const long = F('filmSrt')([line(Array(30).fill('word').join(' '), 0, 6)]).split('\n\n').map(x => x.split('\n'));
+  same([long.length, long.every(x => x.slice(2).filter(Boolean).every(row => row.length <= 42) && x.slice(2).filter(Boolean).length <= 2), long[1][1].startsWith(long[0][1].split(' --> ')[1])], [2, true, true], 'a long line in two parts of two rows');
+  same(F('filmWrapText')('a'.repeat(90)).map(x => x.length), [42, 42, 6], 'a word that is too long is cut');
+  same(F('filmSrtTime')(3723.0049), '01:02:03,005', 'a time of subtitles');
+  same(F('filmCsv')([['=1+1', 'a,b', 'say "x"', 'யார்', '-2', 3]]), '\uFEFF\'=1+1,"a,b","say ""x""",யார்,\'-2,3\r\n', 'cells that cannot run as formulas');
+
+  const row = (id, file = 'f', from = 0, seconds = 2) => [id, id.toUpperCase(), file, from, seconds];
+  same(F('filmWhatIsNew')(undefined, [row('a')]), ['This is the first export of it.'], 'a first export');
+  same(F('filmWhatIsNew')([row('a'), row('b'), row('c'), row('d'), row('e')], [row('d'), row('a', 'g'), row('b'), row('c', 'f', 0.5), row('n', '')]),
+    ['Removed: E', 'Moved: D', 'Another take: A: f -> g', 'Cut changed: C', 'Added: N (no clip yet)'], 'what changed; only the shot that was moved counts as moved');
+  same(F('filmWhatIsNew')([row('a')], [row('a')]), ['Nothing in the shots changed.'], 'no change');
+  const in_ = (id, part) => [...row(id), part];
+  same(F('filmWhatIsNew')([in_('a', 1), in_('b', 1), in_('c', 2)], [in_('a', 1), in_('b', 2), in_('c', 2)]), ['Now in part 2: B'], 'a shot that went to another part is not removed');
+  same(F('filmWhatIsNew')([in_('a', 0)], [in_('a', 1)]), ['Nothing in the shots changed.'], 'from one timeline into parts');
+
+  same([F('filmPathUrl')('D:\\My Films\\', ['films', 'x', 'a b.mp4']), F('filmPathUrl')('/Users/k/Films', ['a.mp4']), F('filmPathUrl')('  ', ['films', 'a b.mp4'])],
+    ['file://localhost/D%3a/My%20Films/films/x/a%20b.mp4', 'file://localhost/Users/k/Films/a.mp4', 'a%20b.mp4'], 'the address of a file on the editing computer');
+  same([F('filmSizeOf')(film()), F('filmSizeOf')(film({ aspect: '9:16', resolution: '720p' })), F('filmSizeOf')(film({ aspect: '1:1', resolution: '4k' }))], [[1920, 1080], [720, 1280], [2160, 2160]], 'the size of the timeline');
+  const bytes = Buffer.from(F('filmWavBytes')([new Float32Array([1, 0]), new Float32Array([-1, 0])], 48000));
+  same([bytes.length, bytes.readUInt16LE(22), bytes.readUInt32LE(28), bytes.readUInt16LE(32), bytes.readUInt32LE(40), bytes.readInt16LE(44), bytes.readInt16LE(46)], [52, 2, 192000, 4, 8, 32767, -32767], 'a stereo WAV');
+  same(Buffer.from(F('filmWavHead')(2, 2, 48000)).equals(bytes.subarray(0, 44)), true, 'the start of a WAV that is written in pieces');
 }
 
 report(problems, `Checked ${ROOT}: ${checks} checks of the film helpers.`);

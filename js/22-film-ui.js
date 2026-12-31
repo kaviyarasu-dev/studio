@@ -528,7 +528,7 @@ function filmEpisodeList(film) {
   return filmBox('film-episodes', rows, filmBox('film-add', sheetButton('btn-soft btn-sm', '+ Episode', async () => {
     const episode = filmNewEpisode(film.id, `Part ${film.episodeIds.length + 1}`);
     if (await put(episode, film.episodeIds.length)) filmGoEpisode(episode.id);
-  }), total));
+  }), sheetButton('btn-sm film-package-film', 'Edit package of the film', () => filmPackOpen()), total));
 }
 
 function filmEpisodeView(film, episode) {
@@ -571,7 +571,7 @@ function filmEpisodeView(film, episode) {
       filmTouch(episode);
       filmShowScene(scene.id);
       filmSceneElement(scene.id).querySelector('input').focus();
-    })));
+    }), sheetButton('btn-sm film-package-episode', 'Edit package of the episode', () => filmPackOpen())));
   filmSync(scenes, episode.scenes, filmSceneCard);
   return box;
 }
@@ -638,7 +638,7 @@ function filmSceneBody(scene) {
   const move = step => {
     const at = episode.scenes.indexOf(scene);
     if (!episode.scenes[at + step]) return;
-    [episode.scenes[at], episode.scenes[at + step]] = [episode.scenes[at + step], episode.scenes[at]];
+    filmKeepCues(episode, () => { [episode.scenes[at], episode.scenes[at + step]] = [episode.scenes[at + step], episode.scenes[at]]; });
     filmTouch(episode);
     filmShowScene(scene.id);
     filmSceneElement(scene.id).scrollIntoView({ block: 'nearest' });
@@ -674,6 +674,7 @@ function filmSceneBody(scene) {
       sheetButton('btn-soft btn-sm film-play-scene', '▶ Play the scene', () => filmPlay(scene.id))),
     filmBox('film-scene-tools',
       sheetButton('btn-sm', '↑ Scene up', () => move(-1)), sheetButton('btn-sm', '↓ Scene down', () => move(1)),
+      sheetButton('btn-sm film-package-scene', 'Edit package', () => filmPackOpen(scene.id)),
       sheetButton('btn-sm', 'Copy the scene', () => {
         const copy = filmCopyScene(scene);
         episode.scenes.splice(episode.scenes.indexOf(scene) + 1, 0, copy);
@@ -683,7 +684,7 @@ function filmSceneBody(scene) {
       }),
       sheetButton('btn-danger btn-sm', 'Delete the scene', () => {
         if (!confirm(`Delete the scene “${scene.title.trim() || 'No title'}”${scene.shots.length ? ` with its ${filmPlural(scene.shots.length, 'shot')}` : ''}?`)) return;
-        episode.scenes.splice(episode.scenes.indexOf(scene), 1);
+        filmKeepCues(episode, () => episode.scenes.splice(episode.scenes.indexOf(scene), 1));
         filmTouch(episode);
         filmShowScene('');
       })));
@@ -708,7 +709,9 @@ function filmShotCard(scene, shot, draw) {
     return b;
   };
   const move = step => {
-    if (!filmMoveShot(scene, shot.id, step)) return;
+    let moved;
+    filmKeepCues(episode, () => { moved = filmMoveShot(scene, shot.id, step); });
+    if (!moved) return;
     filmTouch(episode);
     draw();
     card.scrollIntoView({ block: 'nearest' });
@@ -731,8 +734,10 @@ function filmShotCard(scene, shot, draw) {
   elsewhere.onchange = () => {
     const to = episode.scenes.find(s => s.id === elsewhere.value);
     if (!to) return;
-    filmRemoveShot(scene, shot.id);
-    filmInsertShot(to, shot);
+    filmKeepCues(episode, () => {
+      filmRemoveShot(scene, shot.id);
+      filmInsertShot(to, shot);
+    });
     // its own clips go with it; a clip of several shots stays where it was made
     const own = scene.takes.filter(t => t.shotIds.length === 1 && t.shotIds[0] === shot.id);
     scene.takes = scene.takes.filter(t => !own.includes(t));
@@ -788,7 +793,7 @@ function filmShotCard(scene, shot, draw) {
         tool('×', 'Delete the shot', () => {
           if ([shot.action, shot.acting, shot.sound, ...shot.dialogue.map(d => d.line)].some(t => t.trim()) && !confirm('Delete this shot?')) return;
           const next = card.nextSibling || card.previousSibling;
-          filmRemoveShot(scene, shot.id);
+          filmKeepCues(episode, () => filmRemoveShot(scene, shot.id));
           filmTouch(episode);
           draw();
           next?.focus({ preventScroll: true });
