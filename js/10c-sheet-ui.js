@@ -6,8 +6,13 @@
    ========================= */
 const SHEET_STYLES = {
   photo: 'Realistic photograph. Ordinary skin texture, creased cloth, small natural imperfections. No airbrushed skin, HDR or CGI sheen.',
-  anime: 'Hand-drawn 2D anime. Clean ink outlines, flat cel shading, natural body proportions. No 3D rendering.'
+  anime: 'Hand-drawn 2D anime. Clean ink outlines, flat cel shading, natural body proportions. No 3D rendering.',
+  // for places and things of a film: nothing about skin and bodies
+  photoThing: 'Realistic photograph. Natural light and materials, small natural imperfections. No HDR or CGI sheen.',
+  animeThing: 'Hand-drawn 2D anime. Clean ink outlines, flat cel shading. No 3D rendering.'
 };
+// a list of places or things (31) holds no people, so it has its own style words
+const sheetNoPeople = () => ['place', 'prop'].includes(sheet.film?.kind);
 // words that start a line about looks, so "Hair: long" is not taken for a character called Hair
 const SHEET_DETAIL = /^(age|gender|sex|height|weight|build|body|physique|skin|complexion|face|eyes?|nose|lips|hair|hairstyle|beard|moustache|mustache|clothes|clothing|outfit|costume|dress|wearing|wears|shoes|footwear|accessories|jewell?ery|marks?|scars?|style|look|looks|appearance|description|notes?|personality|traits?|role|occupation|job|background|expression|posture|voice|colou?rs?)$/i;
 
@@ -45,6 +50,11 @@ function sheetRender() {
   });
   sheetRenderPoses();
   $('sheetStopFirst').checked = sheet.stopAfterFirst;
+  // a list made from a film gets no more rows by hand or from a story
+  for (const id of ['sheetPasteBtn', 'sheetStoryBtn', 'sheetAddBtn']) $(id).hidden = !!sheet.film;
+  if (sheet.film && sheetBoxKind) sheetShowBox('');
+  // only a list of characters or of the people of a film has several pictures a row, and a face to check
+  for (const id of ['sheetPoseBlock', 'sheetPoseBox', 'sheetStopBox']) $(id).hidden = !!sheet.film && sheet.film.kind !== 'cast';
   validateLive();
   sheetPaint();
 }
@@ -87,6 +97,12 @@ function sheetRowElement(row) {
     }
   });
   el.querySelector('.sheet-del').onclick = () => sheetRemoveRow(id);
+  if (row.film) {   // the notes are the whole prompt: rewriting them as a description of looks would spoil it
+    name.setAttribute('aria-label', 'Name of this picture');
+    notes.setAttribute('aria-label', 'What this picture shows');
+    notes.rows = 5;
+    el.querySelector('.sheet-notes-tools').hidden = true;
+  }
   el.querySelector('.sheet-upload input').onchange = e => {
     const files = [...e.target.files];
     e.target.value = '';
@@ -126,16 +142,17 @@ function sheetPaintUses() {
   if (!s) return;
   const refs = s.refs.length ? ` · ${sheetCount(s.refs.length, 'shared reference')}` : '';
   const words = s.prompt ? ` · “${s.prompt.length > 90 ? s.prompt.slice(0, 90) + '…' : s.prompt}”` : '';
-  $('sheetUsesText').textContent = `This list was started with ${m ? m.name : s.modelKey} · ${enhanceSettings(m ? resolveImage(m, s.chosen, 1).shown : {}) || 'no options'} · ${s.variations}×${refs}${words}`;
+  const begun = sheet.rows.some(row => Object.keys(row.pics).length);   // else 31 has set them aside for the list
+  $('sheetUsesText').textContent = `${begun ? 'This list was started with' : 'This list keeps'} ${m ? m.name : s.modelKey} · ${enhanceSettings(m ? resolveImage(m, s.chosen, 1).shown : {}) || 'no options'} · ${s.variations}×${refs}${words}`;
   $('sheetUseComposer').hidden = !!sheetRunner || (!!m && sheetSettingsKey(s) === sheetSettingsKey(sheetComposer()));
 }
 
 function sheetPaintRow(el, row, look) {
-  const ch = sheetChar(row), photos = sheetPhotos(row), poses = sheetPoses();
+  const ch = sheetChar(row), photos = sheetPhotos(row), poses = sheetPosesOf(row);
   const saved = ch && row.charId !== ch.id;
-  const hint = row.invented ? 'Claude chose this look' : saved ? `Already saved. The pictures are added to ${ch.name}.` : '';
+  const hint = row.film ? 'For the film. This is the whole text of its picture.' : row.invented ? 'Claude chose this look' : saved ? `Already saved. The pictures are added to ${ch.name}.` : '';
   if (el.querySelector('.sheet-hint').textContent !== hint) el.querySelector('.sheet-hint').textContent = hint;
-  const placeholder = ch && charNotes(ch) ? `Saved: ${charNotes(ch)}` : 'How they look: age, build, face, hair, clothes';
+  const placeholder = row.film ? 'What this picture shows' : ch && charNotes(ch) ? `Saved: ${charNotes(ch)}` : 'How they look: age, build, face, hair, clothes';
   if (el.querySelector('.sheet-notes').placeholder !== placeholder) el.querySelector('.sheet-notes').placeholder = placeholder;
 
   const repaint = (box, signature, draw) => {
@@ -145,7 +162,8 @@ function sheetPaintRow(el, row, look) {
     dropLazy(box);
     box.replaceChildren(...draw());
   };
-  repaint(el.querySelector('.sheet-thumbs'), photos.map(p => [itemKey(p), row.photos.includes(p)]), () => photos.map(p => sheetPhotoElement(row.id, p, row.photos.includes(p))));
+  // right after a reload the storage is not open yet, and a picture cannot be read
+  repaint(el.querySelector('.sheet-thumbs'), [!!db, ...photos.map(p => [itemKey(p), row.photos.includes(p)])], () => db ? photos.map(p => sheetPhotoElement(row.id, p, row.photos.includes(p))) : []);
 
   const pics = poses.map(pose => {
     const made = sheetMade(row, pose, look), pic = row.pics[pose.id] || {}, at = sheetPic(row, pose, look);
@@ -276,7 +294,7 @@ function sheetNews(row, { pose, pic, job, state: st, old }, first) {
 function sheetProgress() {
   const look = sheetLook(), keys = [...(sheetRunner?.scope || [])];
   const done = keys.filter(key => {
-    const [rowId, poseId] = key.split('/'), row = sheetRow(rowId), pose = sheet.poses.find(p => p.id === poseId);
+    const [rowId, poseId] = key.split('/'), row = sheetRow(rowId), pose = (row?.poses || sheet.poses).find(p => p.id === poseId);
     return row && pose && sheetPic(row, pose, look).state === 'done';
   }).length;
   return `${done} of ${keys.length}`;
@@ -293,19 +311,19 @@ function sheetPaintFooter(look = null) {
   if (uploadsInFlight) return;   // the button says "Uploading…"
   const s = sheetSettings(), m = sheetModel(s), at = look || sheetLook(), todo = m ? sheetTodo(at) : [], n = todo.length * s.variations;
   const started = sheet.rows.some(row => Object.values(row.pics).some(p => p.tries));
-  const first = sheetFirst(), pictures = sheetCount(n, 'picture');
+  const pictures = sheetCount(n, 'picture'), several = todo.some(x => sheetPosesOf(x.row).length > 1);
   $('goLabel').textContent = sheetElsewhere ? 'Running in another tab'
     : sheetRunner ? (sheetRunner.scope?.size ? `Making… ${sheetProgress()}` : 'Preparing…')
     : !n ? (sheetIdleJobs().length ? 'Collect the pictures' : sheetWaitsForGood(at) ? 'Press Good on a face' : started ? 'Nothing left to make' : 'Make the pictures')
-    : started ? (sheet.stopAfterFirst && todo.every(x => x.pose !== first) ? `Make the other ${n}` : `Continue (${n} left)`)
-    : sheet.stopAfterFirst && first && sheetPoses().length > 1 ? `Make ${n} first picture${n === 1 ? '' : 's'}` : `Make ${pictures}`;
+    : started ? (sheet.stopAfterFirst && todo.every(x => x.pose !== sheetFirst(x.row)) ? `Make the other ${n}` : `Continue (${n} left)`)
+    : sheet.stopAfterFirst && several ? `Make ${n} first picture${n === 1 ? '' : 's'}` : `Make ${pictures}`;
   if (sheetRunner || !n) {
     $('sheetCostText').textContent = sheetRunner ? 'Keep this page open. You can go on working in both studios.' : '';
     $('sheetBalance').textContent = '';
     return;
   }
   const price = sheetPrice(todo, s, m, at);
-  $('sheetCostText').textContent = `${sheetCount(new Set(todo.map(x => x.row)).size, 'character')}, ${pictures} · ${price ? `about ${Math.ceil(price.total)} credits${price.each ? ` (${Number(price.each.toFixed(1))} each last time)` : ''}` : 'price not known yet'}`;
+  $('sheetCostText').textContent = `${sheetCount(new Set(todo.map(x => x.row)).size, sheet.film ? 'row' : 'character')}, ${pictures} · ${price ? `about ${Math.ceil(price.total)} credits${price.each ? ` (${Number(price.each.toFixed(1))} each last time)` : ''}` : 'price not known yet'}`;
   if (typeof agentShowBalance === 'function') agentShowBalance($('sheetBalance'));   // its script loads after the start
 }
 
@@ -398,9 +416,11 @@ function sheetAddRow() {
 function sheetRemoveRow(id) {
   const row = sheetRow(id);
   if (!row) return;
-  if (Object.values(row.pics).some(p => p.tries) && !confirm(`Take ${row.name.trim() || 'this character'} off the list?\n\nThe saved character and its pictures stay. A picture Kie is still making is saved into it too.`)) return;
+  const stays = row.film ? 'What is on the film card stays. A picture Kie is still making goes there too.' : 'The saved character and its pictures stay. A picture Kie is still making is saved into it too.';
+  if (Object.values(row.pics).some(p => p.tries) && !confirm(`Take ${row.name.trim() || 'this character'} off the list?\n\n${stays}`)) return;
   sheet.rows = sheet.rows.filter(r => r.id !== id);
-  if (!sheet.rows.length) sheet.rows.push(sheetNewRow());
+  if (!sheet.rows.length && sheet.film) sheet = sheetNew();   // an empty film list is an ordinary list again
+  else if (!sheet.rows.length) sheet.rows.push(sheetNewRow());
   sheetSave();
   sheetRender();
 }
@@ -409,8 +429,10 @@ function sheetStartOver() {
   if (sheetBusy()) return;
   const look = sheetLook();
   const left = sheetTodo(look).length, waiting = look.jobs.size;
-  if (sheetUsedRows().length && !confirm(`Empty the list?\n\n${left ? `${sheetCount(left, 'picture')} not made yet will not be made. ` : ''}${waiting ? `${sheetCount(waiting, 'picture')} still at Kie will be saved into ${waiting === 1 ? 'its character' : 'their characters'}. ` : ''}Saved characters and pictures stay.`)) return;
-  sheet = sheetNew({ poses: sheet.poses, stopAfterFirst: sheet.stopAfterFirst });
+  const into = sheet.film ? 'all the same' : `into ${waiting === 1 ? 'its character' : 'their characters'}`;
+  if (sheetUsedRows().length && !confirm(`Empty the list?\n\n${left ? `${sheetCount(left, 'picture')} not made yet will not be made. ` : ''}${waiting ? `${sheetCount(waiting, 'picture')} still at Kie will be saved ${into}. ` : ''}Saved characters and pictures stay.`)) return;
+  // after a list from a film, the usual three pictures are back
+  sheet = sheetNew(sheet.film ? {} : { poses: sheet.poses, stopAfterFirst: sheet.stopAfterFirst });
   sheetSave();
   sheetRender();
 }
@@ -559,7 +581,7 @@ async function sheetReadBox() {
 
 // one style at a time; the user's own words stay
 function sheetStyle(key) {
-  const box = $('prompt'), text = SHEET_STYLES[key];
+  const box = $('prompt'), text = SHEET_STYLES[sheetNoPeople() ? key + 'Thing' : key];
   const old = Object.values(SHEET_STYLES).find(t => box.value.includes(t));
   box.value = old ? box.value.replace(old, text) : [box.value.trim(), text].filter(Boolean).join(' ');
   box.dispatchEvent(new Event('input', { bubbles: true }));

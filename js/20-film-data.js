@@ -1266,6 +1266,111 @@ function filmBoard(scene, now) {
     credits: Math.round([...scene.takes, ...scene.voices].reduce((sum, t) => sum + filmTakeCost(t), 0))
   };
 }
+
+/* ---- pictures of the Library, made through the Image Studio (js/31-film-pictures.js) ---- */
+// how a view is asked for in words
+const FILM_SEEN = {
+  wide: 'A wide view of the whole place', reverse: 'Seen from the opposite side of the wide view',
+  left: 'The left side of the place', right: 'The right side of the place', detail: 'A close detail of the place'
+};
+const filmViewName = view => filmTrim(view.name) || (FILM_SIDES.find(([id]) => id === view.side) || FILM_SIDES[0])[1];
+
+// The tick list of one shelf: a line for each picture job. `why`: why it cannot be made yet ('' when it can),
+// `has`: there is a picture already. `saved(member)`: the saved character of a person of the film.
+// A person in the usual outfit becomes a row of the saved character (`charId`). Every other line
+// says its whole `prompt`, takes `refs` with it, and its picture goes to its own card.
+function filmPictureJobs(film, shelf, saved) {
+  const job = (kind, targetId, name, why, has, more) => ({ kind, targetId, name, why, has, charId: '', prompt: '', refs: [], ...more });
+  const named = (...parts) => parts.map(filmTrim).filter(Boolean).join(' · ');
+  // A name twice would block the whole list. A person's row carries the name of the saved character, so it stays.
+  const numbered = list => {
+    const used = new Set();
+    for (const j of list) {
+      let name = j.name;
+      for (let n = 2; j.kind !== 'cast' && used.has(name.toLowerCase()); n++) name = `${j.name} ${n}`;
+      used.add((j.name = name).toLowerCase());
+    }
+    return list;
+  };
+  if (shelf === 'cast') return numbered(film.cast.flatMap(member => {
+    const ch = saved(member), name = filmTrim(ch?.name || member.name) || 'No name';
+    const [usual, ...others] = member.outfits, pictures = [...usual.refs, ...(ch?.refs || [])], notes = ch?.look || ch?.desc || '';
+    return [
+      job('cast', member.id, name, !ch ? 'the saved character is gone' : !notes && !pictures.length ? 'write how they look in the Character Sheet, or add a photo' : '',
+        !!pictures.length, { charId: ch?.id || '' }),
+      ...others.map(outfit => job('outfit', outfit.id, named(name, outfit.name || 'Outfit'),
+        !pictures.length ? `first a picture of ${name}` : !filmTrim(outfit.desc) ? 'write what they wear' : '', !!outfit.refs.length, {
+          refs: pictures.slice(0, 3),
+          prompt: `The same person as in the reference pictures: the same face, hair and build, only the clothes are different. They wear: ${filmSentence([outfit.desc])} Full body, standing, arms relaxed. Plain light grey background, soft even light. No text.`
+        }))
+    ];
+  }));
+  if (shelf === 'place') return numbered(film.places.flatMap(place => {
+    const base = place.views.find(v => v.side === 'wide') || place.views[0], layout = filmTrim(place.layout), look = filmTrim(film.look);
+    // a place without views gets a wide one when it is sent
+    return (base ? [base, ...place.views.filter(v => v !== base)] : [null]).map(view => {
+      const first = view === null || view === base, light = filmTrim(view?.light);
+      const rest = [light && `Light: ${light}`, look && `Look: ${look}`, 'The place is empty, nobody is in it', 'No text'];
+      return job('view', view?.id || '', named(place.name || 'No name', view ? filmViewName(view) : 'Wide'),
+        first ? (filmTrim(place.desc) || layout ? '' : 'write what the place is like') : !base.refs.length ? `first the picture of “${filmViewName(base)}”` : '',
+        !!view?.refs.length, {
+          placeId: place.id, refs: first ? [] : base.refs.slice(0, 1),
+          prompt: filmSentence(first ? [
+            [place.name, place.desc].map(filmTrim).filter(Boolean).join(': '), layout && `Where the fixed things are: ${layout}`, FILM_SEEN[view?.side || 'wide'], ...rest
+          ] : [
+            'The same place as in the reference picture', FILM_SEEN[view.side], 'Its walls, furniture and fixed things are the same and stand where they belong',
+            layout && `In the wide view: ${layout}`, ...rest
+          ])
+        });
+    });
+  }));
+  return numbered(film.props.map(prop => job('prop', prop.id, filmTrim(prop.name) || 'No name', filmTrim(prop.desc) ? '' : 'write what it looks like', !!prop.refs.length, {
+    prompt: filmSentence([[prop.name, prop.desc].map(filmTrim).filter(Boolean).join(': '), 'One thing alone on a plain light grey background, soft even light, all of it seen', 'No text'])
+  })));
+}
+
+// The tick list of one scene: a line for the start frame of each shot; `no`: the number of the scene.
+// The pictures that go along are those a clip from references would take. `joined`: the shot goes on in the
+// clip of the one before, which needs no start frame of its own.
+function filmFrameJobs(film, scene, no, saved) {
+  const place = film.places.find(p => p.id === scene.placeId), light = filmSceneLight(scene), look = filmTrim(film.look);
+  return scene.shots.map((shot, i) => {
+    const plan = filmClipPlan(film, scene, [shot], saved, 'kling_45_ref'), before = scene.shots[i - 1];
+    const view = place && (place.views.find(v => v.id === shot.viewId) || filmFittingView(place, scene));
+    const alone = plan.people.find(p => !p.list.length);
+    const what = filmTrim(shot.framePrompt) || filmSentence([shot.framing, shot.action, shot.acting]);
+    const why = alone ? `first a picture of ${alone.name}${alone.usual ? '' : ` in “${alone.outfit.name}”`}`
+      : plan.people.length > FILM_REFS ? 'too many people for one picture'
+      : place?.views.length && !view?.refs.length ? (view ? `first the picture of the view “${filmViewName(view)}”` : 'choose the view of the place')
+      : !what ? 'write what the first picture shows' : '';
+    return {
+      kind: 'shot', targetId: shot.id, name: `Shot ${no}.${i + 1}`, why, has: !!shot.startFrame, joined: !!before?.joinNext,
+      refs: plan.pictures.map(p => p.item),
+      prompt: filmSentence([
+        film.medium === 'drawn' ? FILM_DRAWN : 'A film still from a live-action film',
+        ...plan.pictures.map((p, n) => `Reference picture ${n + 1} is ${p.what}`),
+        plan.pictures.length ? 'The people, their clothes, the room and the things look exactly as in the reference pictures' : '',
+        what,
+        filmTrim(before?.ends) && `As this begins: ${before.ends}`,
+        scene.sides,
+        place && !view?.refs.length ? [place.name, place.desc].map(filmTrim).filter(Boolean).join(': ') : '',
+        light && `Light: ${light}`, look && `Look: ${look}`, 'No text'
+      ])
+    };
+  });
+}
+
+// the card or shot a picture goes to; null when it is gone. A shot is looked for in its episode.
+const filmPictureTarget = (film, { kind, targetId }, episode) => (kind === 'outfit' ? film.cast.flatMap(m => m.outfits)
+  : kind === 'view' ? film.places.flatMap(p => p.views) : kind === 'shot' ? episode?.scenes.flatMap(s => s.shots) || []
+  : film.props).find(x => x.id === targetId) || null;
+
+// The newest picture is the first one, which clips use. One made again by the same row takes the place of its old one.
+function filmPlaceRef(target, ref) {
+  if (!target.refs) return void (target.startFrame = ref);   // a shot has one start frame
+  const mine = ref.sheet.slice(0, ref.sheet.lastIndexOf('/') + 1);   // list/row/pose/
+  target.refs = [ref, ...target.refs.filter(r => !r.sheet?.startsWith(mine))];
+}
 /* ===== END FILM HELPERS ===== */
 
 /* ---------- the open film, and its own database ---------- */

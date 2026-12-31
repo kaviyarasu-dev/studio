@@ -132,6 +132,7 @@ async function runImageGeneration({ tag = '' } = {}) {
     customId, customRefField: $('customRefField').value.trim(),
     subjects: imageSubjects(m).map(s => ({ ...s, images: [...s.images] })),
     charId, newChar, endPrompt,
+    filmPic: !tag && state.mode === 'scene' ? state.filmShot : null,
     tag: tag || agentTakeTag('image', m.key)
   };
 
@@ -153,7 +154,7 @@ async function runImageGeneration({ tag = '' } = {}) {
         } else {
           const endQueue = !customId && refQueue.length + 1 > max ? [...refQueue.slice(0, max - 1), startRef] : [...refQueue, startRef];
           await runGenerationGroup(endText, endQueue,
-            { ...plan, modelName: m.name + ' (End Frame)', charId: '', newChar: null, endPrompt: '', startHistId: res1.histEntry.id, tag: '' }, 1);
+            { ...plan, modelName: m.name + ' (End Frame)', charId: '', newChar: null, endPrompt: '', startHistId: res1.histEntry.id, tag: '', filmPic: null }, 1);
         }
       }
     }
@@ -267,6 +268,7 @@ function bindEvents() {
 
   // Workspace Mode Switcher
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+  $('filmShotClear').onclick = () => setFilmShot(null);
 
   // Variations Segmented Controls
   document.querySelectorAll('.var-seg-btn').forEach(b => {

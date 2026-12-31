@@ -232,7 +232,7 @@ function setUnsure(job, lastError = '') {
   }
   // some variations were answered: those are collected, the others get a card of their own
   putJob(rest);
-  const { agentStep, sheet: sheetTagOfJob, ...entry } = rest.entry;
+  const { agentStep, sheet: sheetTagOfJob, filmPic, ...entry } = rest.entry;
   putJob({ ...rest, id: uid('job'), taskIds: [], ready: [], charId: '', newChar: null, startHistId: '', entry, unsure: sending, lastError });
   return rest;
 }

@@ -137,6 +137,7 @@ async function renderLightboxItem() {
 }
 
 function loadHistoryIntoComposer(h) {
+  setFilmShot(null);   // what the composer holds now is not the frame of that shot
   if (h.category && CATEGORIES.some(c => c.id === h.category)) state.category = h.category;
   const known = MODELS.some(m => m.key === h.modelKey);
   if (known && h.modelKey !== state.modelKey) {

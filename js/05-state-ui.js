@@ -28,6 +28,7 @@ const state = {
   selectedSceneChars: new Set(),
   selectedHistIds: new Set(),
   refs: [],              // [{ blobId, remoteUrl, uploadedAt, name }]
+  filmShot: null,        // Scene Frames: the shot of a film that gets the picture (31)
   chars: [],
   hist: [],
   dataRead: false,       // chars and hist have been read from storage

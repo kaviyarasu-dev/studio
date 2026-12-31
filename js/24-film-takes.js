@@ -321,8 +321,10 @@ function filmSettleTake(mark, take, entry) {
 // every take that waits is brought up to date, in all episodes of the open film
 const filmSettle = () => filmSettleAll().catch(e => toast('The clips of the film could not be brought up to date: ' + e.message, 'warn', 6000));
 async function filmSettleAll() {
+  if (!state.dataRead || !db) return;
+  await filmSettlePictures();   // of every film, also when none is open
   const film = filmState.film;
-  if (!film || !state.dataRead || !db) return;
+  if (!film) return;
   const open = [];
   const unheard = take => take.state === 'waiting' || take.state === 'ready' && (!take.saved || !take.seconds);
   const sounds = (list, episodeId) => {

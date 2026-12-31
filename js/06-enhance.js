@@ -131,7 +131,8 @@ function enhanceImageContext(kind, text = '') {
     enhanceFixableLine(fixable)
   ];
   if (many) {
-    lines.push(`This text is added to every picture of ${sheetUsedRows().length || 'several'} different characters. The app already writes, in front of it, how each one looks and what each picture shows: ${sheetPoses().map(p => `${p.name} (${p.text.trim()})`).join('; ')}`);
+    lines.push(sheet.film ? 'This text is added to every picture of a list made for a film. The app already writes, in front of it, what each picture shows.'
+      : `This text is added to every picture of ${sheetUsedRows().length || 'several'} different characters. The app already writes, in front of it, how each one looks and what each picture shows: ${sheetPoses().map(p => `${p.name} (${p.text.trim()})`).join('; ')}`);
     lines.push('So write only what all these pictures share: style, medium, light, colour, background. No person, age, face, hair, clothes, pose, framing or camera angle.');
   }
   if (chars.some(charNotes)) {

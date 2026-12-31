@@ -80,6 +80,11 @@
 .film-sub { display: flex; flex-direction: column; gap: 8px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .film-sub input, .film-sub select, .film-sub textarea { background: var(--panel); }
 .film-more { align-self: flex-start; }
+/* "Make pictures": the tick list of a shelf */
+.film-make { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.film-make-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 12.5px; overflow-wrap: anywhere; cursor: pointer; }
+.film-make-line input { align-self: center; }
+.film-make-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .film-char { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 8px; border-radius: 9px; background: var(--surface); font-size: 12px; }
 .film-char:empty { display: none; }
 .film-char-notes { flex: 1 1 160px; min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

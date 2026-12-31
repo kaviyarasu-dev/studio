@@ -391,6 +391,102 @@ same(F('filmCopyEpisode')({ ...episodeOf(sceneOf(shot())), advice: { problems: [
   same([F('filmSceneRough')(f, { ...sceneOf(), text: 'x', readSeconds: 9, extraSeconds: 4 }), F('filmSceneRough')(f, { ...sceneOf(shot({ seconds: 7 })), readSeconds: 9 })], [9, 7], 'the time read aloud, until there are shots');
 }
 
+/* ---------- pictures of the Library: what can be made, what is said, where it goes ---------- */
+{
+  const jobs = (f, shelf, saved = () => null) => F('filmPictureJobs')(f, shelf, saved);
+  const line = list => list.map(j => [j.kind, j.name, j.why, j.has]);
+  const meena = F('filmNewCast')('Meena', 'c1'), ravi = F('filmNewCast')('Ravi', 'c2'), gone = F('filmNewCast')('Asha', 'c9');
+  const wedding = Object.assign(F('filmNewOutfit')('Wedding'), { desc: 'A red saree' }), plain = F('filmNewOutfit')('');
+  meena.outfits.push(wedding, plain);
+  ravi.outfits.push(Object.assign(F('filmNewOutfit')('Office'), { desc: 'A white shirt', refs: [{ blobId: 'o' }] }));
+  const chars = { c1: { id: 'c1', name: 'Meena', desc: '27', look: 'mustard kurta', refs: [1, 2, 3, 4].map(n => ({ blobId: 'r' + n })) }, c2: { id: 'c2', name: 'Ravi K', desc: '', refs: [] } };
+  const cast = jobs(film({ cast: [meena, ravi, gone] }), 'cast', m => chars[m.charId]);
+  same(line(cast), [
+    ['cast', 'Meena', '', true], ['outfit', 'Meena · Wedding', '', false], ['outfit', 'Meena · Outfit', 'write what they wear', false],
+    ['cast', 'Ravi K', 'write how they look in the Character Sheet, or add a photo', false], ['outfit', 'Ravi K · Office', 'first a picture of Ravi K', true],
+    ['cast', 'Asha', 'the saved character is gone', false]
+  ], 'people: what can be made');
+  same([cast[0].charId, cast[1].refs.map(r => r.blobId)], ['c1', ['r1', 'r2', 'r3']], 'the saved character of a row, and the pictures an outfit takes along');
+  const twin = F('filmNewCast')('Meena', 'c1');
+  twin.outfits.push(F('filmNewOutfit')(''), F('filmNewOutfit')(''), F('filmNewOutfit')('Outfit 2'));
+  same(jobs(film({ cast: [twin, twin] }), 'cast', m => chars[m.charId]).map(j => j.name),
+    ['Meena', 'Meena · Outfit', 'Meena · Outfit 2', 'Meena · Outfit 2 2', 'Meena', 'Meena · Outfit 3', 'Meena · Outfit 4', 'Meena · Outfit 2 3'],
+    'a name is not used twice, but a person keeps theirs');
+  same(cast[1].prompt, 'The same person as in the reference pictures: the same face, hair and build, only the clothes are different. They wear: A red saree. Full body, standing, arms relaxed. Plain light grey background, soft even light. No text.', 'the text of an outfit');
+
+  const room = F('filmNewPlace')('Living room'), hall = F('filmNewPlace')('Hall'), empty = F('filmNewPlace')('Roof');
+  room.desc = 'Green walls';
+  room.layout = 'Door on the right';
+  const back = Object.assign(F('filmNewView')('', 'reverse'), { light: 'night' }), wide = F('filmNewView')('Wide', 'wide');
+  room.views = [back, wide];
+  hall.layout = 'One long bench';
+  const f = film({ places: [room, hall, empty], look: 'one warm lamp' });
+  const before = jobs(f, 'place');
+  same(line(before), [
+    ['view', 'Living room · Wide', '', false], ['view', 'Living room · The opposite side', 'first the picture of “Wide”', false],
+    ['view', 'Hall · Wide', '', false], ['view', 'Roof · Wide', 'write what the place is like', false]
+  ], 'places: the wide view first, one for a place without views');
+  same([before[0].targetId, before[2].targetId, before[2].placeId], [wide.id, '', hall.id], 'the view a picture goes to');
+  same(before[0].prompt, 'Living room: Green walls. Where the fixed things are: Door on the right. A wide view of the whole place. Look: one warm lamp. The place is empty, nobody is in it. No text.', 'the text of a wide view');
+  wide.refs = [{ blobId: 'w1' }, { blobId: 'w2' }];
+  const after = jobs(f, 'place')[1];
+  same([after.why, after.refs.map(r => r.blobId)], ['', ['w1']], 'another view takes the wide one along');
+  same(after.prompt, 'The same place as in the reference picture. Seen from the opposite side of the wide view. Its walls, furniture and fixed things are the same and stand where they belong. In the wide view: Door on the right. Light: night. Look: one warm lamp. The place is empty, nobody is in it. No text.', 'the text of another view');
+
+  const phone = Object.assign(F('filmNewProp')('Phone'), { desc: 'Black, cracked' }), letter = F('filmNewProp')('Letter');
+  const props = jobs(film({ props: [phone, letter] }), 'prop');
+  same(line(props), [['prop', 'Phone', '', false], ['prop', 'Letter', 'write what it looks like', false]], 'things');
+  same(props[0].prompt, 'Phone: Black, cracked. One thing alone on a plain light grey background, soft even light, all of it seen. No text.', 'the text of a thing');
+
+  // where a picture goes: the newest first; one made again by the same row takes the place of its old one
+  const shelves = film({ cast: [meena], places: [room], props: [phone] });
+  const target = (kind, targetId) => F('filmPictureTarget')(shelves, { kind, targetId });
+  same([target('outfit', wedding.id) === wedding, target('view', back.id) === back, target('prop', phone.id) === phone, target('view', 'no'), target('prop', wedding.id)], [true, true, true, null, null], 'the card of a picture');
+  const ids = () => phone.refs.map(r => r.blobId);
+  phone.refs = [{ blobId: 'own' }];
+  F('filmPlaceRef')(phone, { blobId: 'a', sheet: 'list/row/film/1' });
+  F('filmPlaceRef')(phone, { blobId: 'b', sheet: 'list/other/film/1' });
+  same(ids(), ['b', 'a', 'own'], 'the newest picture first');
+  F('filmPlaceRef')(phone, { blobId: 'c', sheet: 'list/row/film/2' });
+  F('filmPlaceRef')(phone, { blobId: 'c', sheet: 'list/row/film/2' });
+  same(ids(), ['c', 'b', 'own'], 'made again, and placed twice');
+}
+
+/* ---------- start frames: which shot can be made, what goes with it, what is said ---------- */
+{
+  const meena = F('filmNewCast')('Meena', 'c1'), ravi = F('filmNewCast')('Ravi', 'c2');
+  const chars = { c1: { id: 'c1', desc: '27', refs: [1, 2, 3, 4].map(n => ({ blobId: 'm' + n })) }, c2: { id: 'c2', desc: '30', refs: [] } };
+  const room = F('filmNewPlace')('Living room'), phone = Object.assign(F('filmNewProp')('Phone'), { refs: [{ blobId: 'p' }] });
+  room.desc = 'Green walls';
+  const wide = Object.assign(F('filmNewView')('Wide', 'wide'), { light: 'night', refs: [{ blobId: 'w' }] }), door = F('filmNewView')('Door', 'left');
+  room.views = [wide, door];
+  const f = film({ cast: [meena, ravi], places: [room], props: [phone], look: 'one warm lamp' });
+  const scene = { ...sceneOf(
+    shot({ castIds: [meena.id], propIds: [phone.id], framePrompt: 'Meena sits on the sofa', ends: 'She holds the phone.', joinNext: true }),
+    shot({ castIds: [meena.id], framing: 'Close-up', action: 'She looks up', viewId: door.id }),
+    shot({ castIds: [ravi.id], action: 'He waits' }),
+    shot(),
+    shot({ action: 'The lamp', startFrame: { blobId: 's' } })
+  ), placeId: room.id, time: 'night', light: '', sides: 'Meena on the left.' };
+  const jobs = (sc = scene, of = f) => F('filmFrameJobs')(of, sc, 2, m => chars[m.charId]);
+  same(jobs().map(j => [j.name, j.why, j.has, j.joined]), [
+    ['Shot 2.1', '', false, false], ['Shot 2.2', 'first the picture of the view “Door”', false, true], ['Shot 2.3', 'first a picture of Ravi', false, false],
+    ['Shot 2.4', 'write what the first picture shows', false, false], ['Shot 2.5', '', true, false]
+  ], 'frames: what can be made');
+  same(jobs()[0].refs.map(r => r.blobId), ['m1', 'm2', 'm3', 'w', 'p'], 'the pictures a frame takes along');
+  same(jobs()[0].prompt, 'A film still from a live-action film. Reference picture 1 is Meena. Reference picture 2 is Meena. Reference picture 3 is Meena. Reference picture 4 is the place "Living room", seen as "Wide". Reference picture 5 is the Phone. The people, their clothes, the room and the things look exactly as in the reference pictures. Meena sits on the sofa. Meena on the left. Light: night. Look: one warm lamp. No text.', 'the text of a frame');
+  same(jobs()[1].prompt.includes('Close-up. She looks up. As this begins: She holds the phone. Meena on the left. Living room: Green walls.'), true, 'without a frame prompt or a picture of the view');
+  same(jobs({ ...scene, time: 'noon' })[0].why, 'choose the view of the place', 'no view fits the light');
+  same([jobs({ ...scene, placeId: '' })[3].why, jobs({ ...scene, placeId: '' })[0].refs.length], ['write what the first picture shows', 4], 'a scene without a place');
+  same(jobs({ ...scene, placeId: '' })[4].prompt, 'A film still from a live-action film. The lamp. Meena on the left. Light: night. Look: one warm lamp. No text.', 'a frame with no picture to go along');
+  same(jobs(scene, { ...f, medium: 'drawn' })[0].prompt.startsWith('Hand-drawn 2D animation'), true, 'a drawn film');
+
+  const episode = episodeOf(scene), target = id => F('filmPictureTarget')(f, { kind: 'shot', targetId: id }, episode);
+  same([target(scene.shots[1].id) === scene.shots[1], target('no'), F('filmPictureTarget')(f, { kind: 'shot', targetId: scene.shots[0].id }, null)], [true, null, null], 'the shot of a picture');
+  F('filmPlaceRef')(scene.shots[4], { blobId: 'new' });
+  same([scene.shots[4].startFrame.blobId, scene.shots[4].refs], ['new', undefined], 'a shot has one start frame');
+}
+
 /* ---------- a whole movie: 60 scenes, 800 shots ---------- */
 {
   const movie = episodeOf(...Array.from({ length: 60 }, (_, s) => sceneOf(...Array.from({ length: s < 20 ? 14 : 13 }, (_, i) => shot({

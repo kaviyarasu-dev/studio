@@ -261,7 +261,15 @@ function updateLimitsUI() {
 /* =========================
    9. WORKSPACE MODES, CHARACTERS & REFS
    ========================= */
+// "Make this frame" of a film (31): the shot whose start frame the next picture of Scene Frames becomes
+function setFilmShot(mark) {
+  state.filmShot = mark || null;
+  $('filmShotLine').hidden = !mark;
+  if (mark) $('filmShotText').textContent = `Goes to: ${mark.label}, start frame`;
+}
+
 function setMode(mode) {
+  if (mode !== 'scene') setFilmShot(null);
   state.mode = mode;
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('charPanel').hidden = mode !== 'character';
@@ -348,9 +356,10 @@ async function renderCharManagePanel({ keepText = false } = {}) {
   }
 }
 
+let sceneRenderToken = 0;
 async function renderSceneCharPicker() {
-  const list = $('sceneCharList');
-  list.innerHTML = '';
+  const token = ++sceneRenderToken;
+  const list = $('sceneCharList'), cards = [];
   if (!state.chars.length) {
     list.innerHTML = '<div class="muted" style="grid-column:1/-1">No saved characters yet. Switch to Character Sheet mode to create one.</div>';
     $('sceneCharCountPill').textContent = '0 selected';
@@ -361,6 +370,7 @@ async function renderSceneCharPicker() {
     const on = state.selectedSceneChars.has(c.id);
     const firstRef = c.refs[0];
     const thumb = firstRef ? ((await getBlobObjectUrl(firstRef.blobId)) || firstRef.remoteUrl) : '';
+    if (token !== sceneRenderToken) return;   // a newer render has started
     const card = document.createElement('div');
     card.className = 'char-chip' + (on ? ' on' : '');
     card.innerHTML = `
@@ -376,8 +386,9 @@ async function renderSceneCharPicker() {
       renderSceneCharPicker();
       validateLive();
     };
-    list.append(card);
+    cards.push(card);
   }
+  list.replaceChildren(...cards);
   const picked = state.chars.filter(c => state.selectedSceneChars.has(c.id));
   const totalCharRefs = picked.reduce((a, c) => a + c.refs.length, 0);
   $('sceneCharCountPill').textContent = `${picked.length} selected`;
@@ -553,6 +564,8 @@ async function saveImageResult(job, results) {
     if (ch) await renderCharManagePanel({ keepText: true });
   }
   if (entry.sheet) sheetOnResult(entry);   // after the character has it: another open tab reads it then
+  if (entry.filmPic && !entry.filmPicDone && typeof filmOnPicture === 'function') await filmOnPicture(entry);
+  else if (job.charId && typeof filmPaintCast === 'function') filmPaintCast();   // a person of the open film may show it
   await renderHistory();
   await updateStorageStats();
   return entry;
@@ -667,7 +680,7 @@ const imageJob = (plan, promptText, modelId, count) => ({
     category: plan.category, mode: plan.mode, variations: count > 1 ? count : 1,
     prompt: promptText, endPrompt: plan.endPrompt || '',
     options: plan.options, extraJson: plan.extraJson,
-    ...(plan.tag && { agentStep: plan.tag }), ...(plan.sheet && { sheet: plan.sheet })
+    ...(plan.tag && { agentStep: plan.tag }), ...(plan.sheet && { sheet: plan.sheet }), ...(plan.filmPic && { filmPic: plan.filmPic })
   }
 });
 

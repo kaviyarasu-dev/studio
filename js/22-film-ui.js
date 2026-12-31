@@ -115,6 +115,7 @@ function filmPictures(label, rec, get, set, multi = true) {
   };
   upload.append(input);
   draw();
+  box.redraw = draw;   // for a picture that arrives from the Image Studio (31)
   box.append(sheetText('span', 'film-label', label), thumbs, upload, sheetButton('btn-soft btn-xs', 'From Studio', () => openAssetPicker(null, 'image', { label, multi, add })));
   return box;
 }
@@ -308,7 +309,8 @@ function filmLibrary(film) {
     };
     name.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
     draw();
-    box.append(filmBox('film-shelf', sheetText('h3', 'film-h', shelf.title), sheetText('div', 'muted', shelf.note), grid,
+    const pictures = shelf.kind === 'theme' ? [] : filmPictureList(film, shelf.kind);
+    box.append(filmBox('film-shelf', sheetText('h3', 'film-h', shelf.title), sheetText('div', 'muted', shelf.note), ...pictures, grid,
       filmBox('film-add', name, sheetButton('btn-soft btn-sm', '+ Add', add))));
   }
   filmParts.library = box;
@@ -644,6 +646,9 @@ function filmSceneBody(scene) {
     filmSceneElement(scene.id).scrollIntoView({ block: 'nearest' });
     filmSay(`Scene moved to place ${at + step + 1}`);
   };
+  const [frames, framesList] = filmPictureList(film, 'shot',
+    () => filmFrameJobs(film, scene, episode.scenes.indexOf(scene) + 1, filmSavedChar).map(j => ({ ...j, episodeId: episode.id })), 'Start frames');
+  frames.className = 'btn-soft btn-sm film-frames';
   const cuts = filmFold('film-cuts', '', filmBox('film-cut-rows'));
   cuts.open = filmView.cuts;
   cuts.ontoggle = () => { filmView.cuts = cuts.open; filmRemember(); filmPaint(); };
@@ -670,8 +675,10 @@ function filmSceneBody(scene) {
     sheetText('div', 'muted film-voice-note', 'Make the voices before the clips: their length tells how long a shot has to be.'),
     filmBox('film-add', sheetButton('btn-primary btn-sm', '+ Shot', add),
       sheetButton('btn-soft btn-sm film-make-lines', 'Make all lines of this scene', () => filmMakeLines(scene.id)),
+      frames,
       sheetButton('btn-soft btn-sm film-make-all', 'Make all drafts of this scene', () => filmMakeAll(scene.id)),
       sheetButton('btn-soft btn-sm film-play-scene', '▶ Play the scene', () => filmPlay(scene.id))),
+    framesList,
     filmBox('film-scene-tools',
       sheetButton('btn-sm', '↑ Scene up', () => move(-1)), sheetButton('btn-sm', '↓ Scene down', () => move(1)),
       sheetButton('btn-sm film-package-scene', 'Edit package', () => filmPackOpen(scene.id)),
@@ -781,6 +788,9 @@ function filmShotCard(scene, shot, draw) {
   });
   fit.hidden = true;
 
+  const frame = filmPictures('Start frame', episode, () => [shot.startFrame].filter(Boolean), ([item]) => { shot.startFrame = item || null; }, false);
+  frame.append(sheetButton('btn-soft btn-xs film-frame-make', 'Make this frame', () => filmMakeFrame(scene, shot)));
+
   const card = filmBox('film-shot',
     filmBox('film-shot-head',
       sheetText('b', 'film-no', ''), shot.extra && sheetText('span', 'pill film-extra', 'Not in the script'), seconds,
@@ -819,7 +829,7 @@ function filmShotCard(scene, shot, draw) {
       filmChips('People in the picture', film.cast, shot.castIds, episode, 'Add people in the Library.'),
       filmChips('Things in the picture', film.props, shot.propIds, episode, ''),
       filmBox('film-view'),
-      filmPictures('Start frame', episode, () => [shot.startFrame].filter(Boolean), ([item]) => { shot.startFrame = item || null; }, false)),
+      frame),
     join);
   card.tabIndex = -1;
   filmPaintView(card, scene, shot);
@@ -926,7 +936,7 @@ function filmPaint() {
   filmPaintClaude(film, episode);
   if (!film) return;
   if (filmParts.room) filmPaintRoom(film);
-  for (const part of filmParts.library?.querySelectorAll('.film-hear, .film-sound') || []) part.paint();
+  for (const part of filmParts.library?.querySelectorAll('.film-hear, .film-sound, .film-make') || []) part.paint();
   filmSet(filmParts.setup, [filmTitle(film), film.speech === 'none' ? 'nobody speaks' : film.language + (film.speech === 'narrator' ? ', narrator' : ''), film.aspect, film.resolution, film.medium === 'drawn' ? 'drawn' : 'photographed'].filter(Boolean).join(' · '));
   const option = $('filmPicker').selectedOptions[0];
   if (option) filmSet(option, filmTitle(film));
@@ -960,6 +970,7 @@ function filmPaint() {
 function filmPaintScene(el, scene, no, hints) {
   filmPaintWears(el.querySelector('.film-wears'), scene);
   filmPaintSceneTools(el.querySelector('.film-scene-ai'), scene);
+  el.querySelector('.film-make').paint();
   filmSet(el.querySelector('.film-scene-advice'), hints.filter(h => !h.shotId).map(h => h.text).join('\n'));
   el.querySelector('.film-make-lines').hidden = el.querySelector('.film-voice-note').hidden = filmState.film.speech === 'none';
   const cards = [...el.querySelectorAll('.film-shot')];

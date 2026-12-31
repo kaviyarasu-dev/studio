@@ -28,7 +28,7 @@ function draftNow() {
       modelKey: state.modelKey, category: state.category, mode: state.mode,
       chosen: draftOnlyFilled(state.chosenByModel), subjects: draftOnlyFilled(state.subjectsByModel), refs: state.refs,
       maskLinks: state.maskLinks,
-      activeCharId: state.activeCharId, scene: [...state.selectedSceneChars],
+      activeCharId: state.activeCharId, scene: [...state.selectedSceneChars], filmShot: state.filmShot,
       many: state.charMany, sheetBox: sheetBoxKind ? { kind: sheetBoxKind, text: $('sheetBoxText').value } : null,
       charText: charTextUnsaved() ? { name: $('charName').value, desc: $('charDesc').value } : null,
       prompt: $('prompt').value, endPrompt: $('endPrompt').value, variations: $('varCount').value,
@@ -100,6 +100,7 @@ function draftRestoreImage(d) {
   state.charMany = !!d.many;
   if (d.sheetBox?.text) sheetShowBox(d.sheetBox.kind, d.sheetBox.text);
   setMode(['simple', 'character', 'scene'].includes(d.mode) ? d.mode : 'simple');
+  setFilmShot(d.filmShot);
   state.maskLinks = d.maskLinks || {};
   // after setMode, which writes the options of the model that is still selected
   state.chosenByModel = d.chosen || {};
@@ -215,8 +216,9 @@ async function draftCheckFiles() {
 }
 
 /* ---------- starting over ---------- */
-function clearComposer(studio) {
-  if (!confirm('Empty this composer?\n\nThe prompts, attached files, elements and the custom ID and extra JSON are removed. The model and its options stay. Characters, history and saved files are not touched.')) return;
+// `ask` false: the caller has asked already (31)
+function clearComposer(studio, ask = true) {
+  if (ask && !confirm('Empty this composer?\n\nThe prompts, attached files, elements and the custom ID and extra JSON are removed. The model and its options stay. Characters, history and saved files are not touched.')) return;
   const video = studio === 'video';
   for (const chosen of Object.values((video ? vidState : state).chosenByModel)) for (const k of DRAFT_FILE_OPTIONS) delete chosen[k];
   if (video) {
@@ -237,6 +239,7 @@ function clearComposer(studio) {
     state.refs = [];
     state.subjectsByModel = {};
     state.selectedSceneChars.clear();
+    setFilmShot(null);
     $('prompt').value = '';
     $('endPrompt').value = '';
     clearImageOverrides();

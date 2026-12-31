@@ -656,7 +656,7 @@ function agentSnapshot(setup) {
       modelKey: state.modelKey, category: state.category, mode: state.mode, charMany: state.charMany,
       chosen: agentClone(state.chosenByModel[key]), subjects: agentClone(state.subjectsByModel[key]),
       prompt: $('prompt').value, endPrompt: $('endPrompt').value,
-      refs: [...state.refs], activeCharId: state.activeCharId, scene: [...state.selectedSceneChars],
+      refs: [...state.refs], activeCharId: state.activeCharId, scene: [...state.selectedSceneChars], filmShot: state.filmShot,
       charName: $('charName').value, charDesc: $('charDesc').value, variations: $('varCount').value,
       customId: $('customId').value, customRefField: $('customRefField').value, extra: $('extra').value
     };
@@ -711,6 +711,7 @@ async function agentApplyImage(setup, all, elements) {
   const before = agentSnapshot(setup);
   setActiveStudio('image');
   clearImageOverrides();
+  setFilmShot(null);
   if (setup.mode === 'character') {
     state.charMany = false;   // the setup is about one character
     state.activeCharId = saved ? saved.id : '';   // a new character must not go into the one that was open
@@ -814,6 +815,7 @@ async function agentUndo(before) {
     state.selectedSceneChars = new Set(before.scene);
     state.charMany = before.charMany;
     setMode(before.mode);
+    setFilmShot(before.filmShot);
     state.refs = [...before.refs];
     agentRestore(state.subjectsByModel, key, before.subjects);
     // after setMode: it validates the model still selected, which would write its options back

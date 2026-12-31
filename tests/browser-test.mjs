@@ -249,6 +249,22 @@ const sendAgain = (p, more = '') => p.js(`(() => { const scene = filmState.episo
   return Promise.race([filmSend({ filmId: filmState.film.id, episodeId: filmState.episode.id, sceneId: scene.id, shotIds: [scene.shots[0].id] ${more} }).then(r => r.error || ''),
     new Promise(resolve => testSetTimeout(() => resolve('it was taken'), 3000))]); })()`);
 
+/* pictures of the Library through the Image Studio */
+const shelf = n => `.film-shelf:nth-child(${n})`;
+// name, what is said beside it, ticked
+const pictureLines = (p, n) => p.js(`[...document.querySelectorAll('${shelf(n)} .film-make-line')].map(l => [l.children[1].textContent, l.children[2].textContent, l.firstChild.checked])`);
+const pictureComposer = p => p.js(`[$('imgWorkspace').hidden, state.mode, state.charMany, state.modelKey, chosenOf().aspect_ratio, chosenOf().resolution, $('varCount').value]`);
+const openLibrary = async p => { await openFilmTab(p); await press(p, '.film-tabs', 'Library: people, places, things'); };
+// the film is saved first, so the Image tab comes a moment later
+async function pressSend(p, n) {
+  await press(p, shelf(n), 'Send to the Image tab');
+  await p.until(`!$('imgWorkspace').hidden`, 'the Image tab');
+}
+async function sendPictures(p, n) {
+  await press(p, shelf(n), 'Make pictures');
+  await pressSend(p, n);
+}
+
 /* the edit package */
 // every file of the open film's folder, with the words of the text files
 const packFiles = p => p.js(`(async () => {
@@ -1233,6 +1249,364 @@ const TESTS = {
     assert(await p.js(`testToasts.some(t => t.includes('a backup holds only 350 MB'))`), 'no word about the videos that are left out');
     await p.js(`importBackup(new File([JSON.stringify({ version: 4, characters: [], blobs: {} })], 'old.json'))`);
     same(await p.js('filmState.titles.size'), 1, 'films after an old backup');
+  },
+
+  // pictures of the Library through the Image Studio: each one arrives on its own card
+  async 'film-pictures'(p) {
+    await smallFilm(p);
+    await press(p, '.film-tabs', 'Library: people, places, things');
+    await press(p, shelf(1), 'Make pictures');
+    same(await pictureLines(p, 1), [['Meena', 'write how they look in the Character Sheet, or add a photo', false], ['Meena · Wedding', 'first a picture of Meena', false]], 'people without notes or a photo');
+    await p.js(`(async () => { const c = state.chars[0]; c.desc = '27, mustard kurta'; await dbPut('characters', c); })()`);
+    await field(p, '.film-sub', 'What they wear', 'A red saree');
+    await p.until(`document.querySelector('${shelf(1)} .film-make-line input').checked`, 'the person to be ticked');
+    same([await pictureLines(p, 1), await p.js(`document.querySelector('${shelf(1)} .film-make-foot span').textContent`)],
+      [[['Meena', '', true], ['Meena · Wedding', 'first a picture of Meena', false]], '3 pictures'], 'people');
+
+    // what is in the composer would go into every picture, so it is emptied after a question
+    await p.js(`$('prompt').value = 'left over from before'`);
+    p.asked.length = 0;
+    await pressSend(p, 1);
+    same([p.asked.length, p.asked[0]?.includes('composer')], [1, true], 'the question before the composer is emptied');
+    same(await pictureComposer(p), [false, 'character', true, 'nb3', '3:4', '2K', '1'], 'the composer');
+    same(await p.js(`[$('prompt').value === SHEET_STYLES.photo, sheet.rows.map(r => [r.name, r.notes, !!r.film]), $('sheetAddBtn').hidden, $('sheetPasteBtn').hidden, $('sheetPoseBlock').hidden, $('goLabel').textContent, state.hist.length]`),
+      [true, [['Meena', '', false]], true, true, false, 'Make 3 pictures', 0], 'the list, and nothing made yet');
+    // the looks are changed under "One" after Send: the list does not put the old ones back
+    await p.js(`(async () => { const c = state.chars[0]; c.desc = '27, blue saree'; await dbPut('characters', c); })()`);
+    await p.click('#go');
+    await listDone(p);
+    same([p.kie.created.length, await castPictures(p), await p.js('filmState.film.cast[0].outfits[1].refs.length')], [3, { Meena: POSES }, 1], 'the pictures of the person');
+    assert(p.kie.created.every(t => t.input.prompt.startsWith('Keep this character identical (Meena: 27, blue saree).') && t.input.aspect_ratio === '3:4'), 'the requests of the person');
+    same(await p.js('state.chars[0].desc'), '27, blue saree', 'the looks of the saved character');
+
+    // second round: the outfit, which goes to the film and not to the saved character
+    await openLibrary(p);
+    await press(p, shelf(1), 'Make pictures');
+    same(await pictureLines(p, 1), [['Meena', 'has a picture', false], ['Meena · Wedding', 'has a picture', false]], 'what has a picture is not ticked');
+    await p.click(`${shelf(1)} .film-make-line:nth-child(2) input`);
+    p.asked.length = 0;
+    await pressSend(p, 1);
+    same([p.asked.length, p.asked[0]?.includes('takes its place'), p.asked[0]?.includes('composer')], [1, true, false], 'the question before the list is replaced');
+    same(await p.js(`[sheet.rows.map(r => [r.name, r.film.kind, r.photos.length]), document.querySelector('.sheet-hint').textContent, document.querySelector('.sheet-notes-tools').hidden]`),
+      [[['Meena · Wedding', 'outfit', 3]], 'For the film. This is the whole text of its picture.', true], 'the row of an outfit');
+    await p.click('#go');
+    await listDone(p);
+    await p.until('filmState.film.cast[0].outfits[1].refs.length === 2', 'the picture on the outfit');
+    same(await p.js(`[state.chars.length, state.chars[0].refs.length, filmState.film.cast[0].outfits[1].refs.map(r => r.sheet?.split('/')[2] || 'own'), state.hist[0].filmPicDone]`),
+      [1, 3, ['film', 'own'], true], 'the newest first, and nothing more in the saved character');
+    const dressed = p.kie.created[3].input;
+    same([dressed.image_input.length, dressed.prompt.startsWith('The same person as in the reference pictures'), dressed.prompt.includes('A red saree.'), dressed.prompt.includes('Keep this character identical')],
+      [3, true, true, false], 'the request of the outfit');
+
+    // places: the wide view of each first; a place without views gets one
+    await openLibrary(p);
+    await field(p, shelf(2) + ' .film-card', 'What it is like', 'A small living room');
+    await field(p, shelf(2) + ' .film-card', 'Where the fixed things are', 'Door on the right');
+    await press(p, shelf(2), '+ View');
+    await addTo(p, 2, 'Hall');
+    await field(p, shelf(2) + ' .film-card:nth-child(2)', 'What it is like', 'A long hall');
+    await press(p, shelf(2), 'Make pictures');
+    same(await pictureLines(p, 2), [['Living room · Wide', '', true], ['Living room · The opposite side', 'first the picture of “Wide”', false], ['Hall · Wide', '', true]], 'places');
+    await pressSend(p, 2);
+    same(await pictureComposer(p), [false, 'character', true, 'nb3', '16:9', '2K', '1'], 'the composer for places');
+    await p.shot('computer-film-list');
+    same(await p.js(`[$('prompt').value === SHEET_STYLES.photoThing, $('sheetPoseBlock').hidden, $('sheetStopBox').hidden, $('sheetCostText').textContent.startsWith('2 rows, 2 pictures')]`), [true, true, true, true], 'the list of places');
+    await p.click('#go');
+    await listDone(p);
+    await p.until('filmState.film.places[1].views[0]?.refs.length === 1', 'the picture of the new view');
+    same(await p.js(`[filmState.film.places[0].views.map(v => v.refs.length), filmState.film.places[1].views.map(v => [v.name, v.side, v.refs.length]), state.chars.length]`),
+      [[1, 0], [['Wide', 'wide', 1]], 1], 'the places, and no new character');
+
+    // a picture that was taken off its card does not come back
+    await openLibrary(p);
+    await p.click(`${shelf(2)} .film-card:nth-child(1) .film-sub:nth-child(1) .sheet-thumb-x`);
+    await p.js('filmSettle()');
+    await filmSaved(p);
+    await p.reload();
+    await p.until('filmReady && state.dataRead', 'the films after a reload');
+    await p.js('filmSettle()');
+    same(await p.js('filmState.film.places[0].views[0].refs.length'), 0, 'a removed picture');
+
+    // things: the list is replaced while the task runs, and the picture still finds its card
+    await openLibrary(p);
+    await field(p, shelf(3) + ' .film-card', 'What it looks like', 'A black phone');
+    await sendPictures(p, 3);
+    p.kie.finish = false;
+    await p.click('#go');
+    await p.until('loadJobs().some(j => j.taskIds.length)', 'the thing at Kie');
+    const paid = p.kie.created.length;
+    await openLibrary(p);
+    await press(p, shelf(3), 'Make pictures');
+    same(await pictureLines(p, 3), [['Phone', 'one is at Kie already, or may be', false]], 'a thing that is being made');
+    await p.click(`${shelf(3)} .film-make-line:nth-child(1) input`);
+    await press(p, shelf(3), 'Send to the Image tab');
+    assert(await p.js(`testToasts.some(t => t.includes('is running'))`), 'the running list was replaced');
+    await p.click('.studio-btn[data-studio="image"]');
+    await p.click('#sheetStopBtn');
+    await p.until('!sheetRunner', 'the list to stop');
+    await p.click('#sheetNewBtn');
+    same(await p.js(`[!!sheet.film, sheet.poses.map(x => x.on), $('sheetAddBtn').hidden, $('sheetPoseBlock').hidden, $('sheetStopBox').hidden]`), [false, [true, true, true], false, false, false], 'a new list after one of a film');
+    await openLibrary(p);
+    p.kie.finish = true;
+    await p.until('filmState.film.props[0].refs.length === 1', 'the picture of the thing', 20000);
+    await p.until(`document.querySelectorAll('${shelf(3)} .film-card .sheet-thumb').length === 1`, 'the open card to show it');
+    same([p.kie.created.length, await p.js('state.chars.length')], [paid, 1], 'paid tasks and characters');
+
+    // two variations: the first goes on the card, and "Use this one" takes its place
+    await press(p, shelf(3), 'Make pictures');
+    await p.click(`${shelf(3)} .film-make-line:nth-child(1) input`);
+    await pressSend(p, 3);
+    await p.click('.var-seg-btn[data-var="2"]');
+    await p.click('#go');
+    await listDone(p);
+    await p.until('filmState.film.props[0].refs.length === 2', 'the new picture beside the old one');
+    const first = () => p.js('[filmState.film.props[0].refs[0].blobId, filmState.film.props[0].refs.length]');
+    same(await first(), [await p.js('state.hist[0].outputs[0].blobId'), 2], 'the first variation');
+    await p.click(tile(1, 1) + ' .sheet-other:nth-child(2)');
+    await p.until('filmState.film.props[0].refs[0].blobId === state.hist[0].outputs[1].blobId', 'the other variation on the card');
+    same((await first())[1], 2, 'it takes the place of the first');
+
+    // on a phone
+    await openLibrary(p);
+    await p.size(412, 915, true);
+    await press(p, shelf(2), 'Make pictures');
+    assert(await p.js('document.documentElement.scrollWidth') <= 412, 'the tick list is wider than a phone');
+    await p.shot('phone-film-make');
+  },
+
+  // a reload between Send and the result, and a picture found at Kie by hand
+  async 'film-pictures-reload'(p) {
+    await smallFilm(p);
+    await openLibrary(p);
+    await field(p, shelf(2) + ' .film-card', 'What it is like', 'A small living room');
+    await sendPictures(p, 2);
+    p.kie.finish = false;
+    await p.click('#go');
+    await p.until('loadJobs().some(j => j.taskIds.length)', 'the view at Kie');
+    await p.reload();
+    await p.until('filmReady', 'the films to be read');
+    p.kie.finish = true;
+    await p.until('filmState.film.places[0].views[0].refs.length === 1', 'the picture after a reload', 20000);
+    await p.until('state.hist[0]?.filmPicDone === true', 'the picture to be marked');
+    same(p.kie.created.length, 1, 'paid tasks');
+
+    // the second view takes the wide one along; Kie's answer gets lost
+    await openLibrary(p);
+    await press(p, shelf(2), '+ View');
+    await sendPictures(p, 2);
+    p.kie.holdAnswers = 1;
+    await p.click('#go');
+    for (let i = 0; i < 100 && p.kie.created.length < 2; i++) await sleep(40);
+    same(p.kie.created[1].input.image_input.length, 1, 'the reference of the other view');
+    await p.reload();
+    await p.until(`!!document.querySelector('.sheet-unknown')`, 'the question about the picture that is not known');
+    // the Library does not offer it again by itself
+    await openLibrary(p);
+    await press(p, shelf(2), 'Make pictures');
+    same((await pictureLines(p, 2))[1], ['Living room · The opposite side', 'one is at Kie already, or may be', false], 'a picture that may be at Kie');
+    await p.click('.studio-btn[data-studio="image"]');
+    await p.js(`document.querySelector('.sheet-unknown .claim-id').value = 'task-2'`);
+    await p.click('.sheet-found');
+    await p.until('filmState.film.places[0].views[1].refs.length === 1', 'the found picture on its view', 20000);
+    same([p.kie.created.length, await p.js('filmState.film.places[0].views[0].refs.length')], [2, 1], 'paid tasks and the wide view');
+  },
+
+  // a picture that comes while the film is closed or cannot be written, or whose card is gone
+  async 'film-pictures-late'(p) {
+    await smallFilm(p);
+    await openLibrary(p);
+    await field(p, shelf(3) + ' .film-card', 'What it looks like', 'A black phone');
+
+    // nothing goes to the Image tab while the film cannot be saved
+    await p.js(`window.realWrite = filmWrite; filmWrite = async () => { throw new Error('disk full'); }; filmTouch(filmState.film);`);
+    await press(p, shelf(3), 'Make pictures');
+    await press(p, shelf(3), 'Send to the Image tab');
+    await p.until(`testToasts.some(t => t.includes('nothing went to the Image tab'))`, 'the word about the film that is not saved');
+    same(await p.js(`[$('imgWorkspace').hidden, !!sheet.film]`), [true, false], 'nothing sent');
+    await p.js('filmWrite = realWrite');
+    await pressSend(p, 3);
+
+    // the last row of a film list is removed: an ordinary list again
+    await p.click('#sheetRows .sheet-del');
+    same(await p.js(`[!!sheet.film, sheet.rows.length, $('sheetAddBtn').hidden, $('sheetPoseBlock').hidden]`), [false, 1, false, false], 'an emptied film list');
+
+    // the film is closed and cannot be written when the picture comes: the next start puts it on its card
+    await openLibrary(p);
+    await sendPictures(p, 3);
+    p.kie.finish = false;
+    await p.click('#go');
+    await p.until('loadJobs().some(j => j.taskIds.length)', 'the thing at Kie');
+    const id = await p.js('filmState.film.id');
+    await p.js(`filmOpen('')`);
+    await p.js(`window.realWrite = filmWrite; filmWrite = async () => { throw new Error('disk full'); }`);
+    p.kie.finish = true;
+    await p.until(`testToasts.some(t => t.includes('could not be put into the film'))`, 'the picture that could not be placed', 20000);
+    same(await p.js(`[!!state.hist[0].filmPic, !!state.hist[0].filmPicDone]`), [true, false], 'still to do');
+    await p.reload();
+    await p.until('filmReady && state.hist[0]?.filmPicDone === true', 'the picture to be placed at the next start', 20000);
+    same(await p.js(`(async () => (await filmGet('films', '${id}')).props[0].refs.length)()`), 1, 'the picture on its card');
+
+    // the card is removed while Kie makes its picture
+    await p.js(`filmOpen('${id}').then(filmRender)`);
+    await openLibrary(p);
+    await press(p, shelf(3), 'Make pictures');
+    await p.click(`${shelf(3)} .film-make-line:nth-child(1) input`);
+    p.asked.length = 0;
+    await pressSend(p, 3);
+    p.kie.finish = false;
+    await p.click('#go');
+    await p.until('loadJobs().some(j => j.taskIds.length)', 'the second picture at Kie');
+    await p.js(`filmState.film.props = []; filmTouch(filmState.film)`);
+    p.kie.finish = true;
+    await p.until(`testToasts.some(t => t.includes('not in the film any more'))`, 'the word about the card that is gone', 20000);
+    await p.until('state.hist[0].filmPicDone === true', 'the picture not to be tried again');
+    same(p.kie.created.length, 2, 'paid tasks');
+  },
+
+  // start frames: a list for a scene, or one shot in Scene Frames; the picture lands on the shot
+  async 'film-frames'(p) {
+    await smallFilm(p);
+    await press(p, '.film-tabs', 'Library: people, places, things');
+    await upload(p, '.film-shelf:nth-child(2) .film-sub', 'room.png');
+    await p.until('filmState.film.places[0].views[0].refs.length === 1', 'the picture of the view');
+    await press(p, '.film-tabs', 'Scenes and shots');
+    await p.js(`(async () => {
+      const c = state.chars[0];
+      c.desc = '27';
+      c.refs.push({ ...filmState.film.cast[0].outfits[1].refs[0] });
+      await dbPut('characters', c);
+    })()`);
+    await filmShots(p, [{ framePrompt: 'Meena on the sofa', joinNext: true }, { action: 'The phone buzzes' }, { framing: 'Close-up', action: 'Her hand' }, {}]);
+    await p.js(`for (const i of [0, 1]) filmState.episode.scenes[0].shots[i].castIds = [filmState.film.cast[0].id]; filmTouch(filmState.episode); filmRender()`);
+    const frames = () => p.js(`filmState.episode.scenes[0].shots.map(s => [s.startFrame?.blobId || '', s.endFrame])`);
+    const lines = () => p.js(`[...document.querySelectorAll('.film-scene-body .film-make-line')].map(l => [l.children[1].textContent, l.children[2].textContent, l.firstChild.checked])`);
+    const line = () => p.js(`[$('filmShotLine').hidden, $('filmShotText').textContent, state.filmShot?.targetId || '']`);
+    const shotId = n => p.js(`filmState.episode.scenes[0].shots[${n}].id`);
+    const make = async n => {
+      await openFilmTab(p);
+      await p.click(`${card(n)} .film-frame-make`);
+      await p.until(`!$('imgWorkspace').hidden && !$('filmShotLine').hidden`, 'Scene Frames with the shot');
+      await sleep(200);
+      same(await p.js(`document.querySelectorAll('#sceneCharList .char-chip').length`), 1, 'each saved character once');
+    };
+
+    // the whole scene: one row for each shot that begins a clip
+    const openFrames = async () => {
+      await p.click('.film-frames');
+      await p.until(`document.querySelector('.film-scene-body .film-make-line')`, 'the list of frames');
+    };
+    await openFrames();
+    same(await lines(), [['Shot 1.1', '', true], ['Shot 1.2', 'goes on in the clip of the shot before, so it needs none', false], ['Shot 1.3', '', true],
+      ['Shot 1.4', 'write what the first picture shows', false]], 'the frames of a scene');
+    await press(p, '.film-scene-body', 'Send to the Image tab');
+    await p.until(`!$('imgWorkspace').hidden`, 'the Image tab');
+    same(await pictureComposer(p), [false, 'character', true, 'nb3', '16:9', '2K', '1'], 'the composer for frames');
+    same(await p.js(`[$('prompt').value === SHEET_STYLES.photo, sheet.rows.map(r => [r.name, r.film.kind, r.photos.length, r.notes.startsWith('A film still')]), $('sheetPoseBlock').hidden, state.hist.length]`),
+      [true, [['Shot 1.1', 'shot', 2, true], ['Shot 1.3', 'shot', 1, true]], true, 0], 'the rows of the frames, and nothing made yet');
+
+    // one frame tried first, while the list waits: the list keeps its own composer, and a filled step is forgotten
+    await openFilmTab(p);
+    await p.js(`agentNextTag = { tag: 'step', studio: 'image', modelKey: 'nb3' }`);
+    p.asked.length = 0;
+    await p.click(`${card(1)} .film-frame-make`);
+    await p.until(`!$('imgWorkspace').hidden && !$('filmShotLine').hidden`, 'Scene Frames with the shot');
+    same([p.asked.length, p.asked[0]?.includes('paid twice'), p.asked[0]?.includes('composer')], [1, true, false], 'the question about a frame the list has too');
+    same(await p.js(`[agentNextTag, sheet.settings.prompt === SHEET_STYLES.photo, sheet.settings.refs.length, sheet.settings.chosen.aspect_ratio]`), [null, true, 0, '16:9'], 'what the list keeps');
+    await p.click('[data-mode="character"]');
+    same(await p.js(`[state.charMany, $('sheetUses').hidden, $('sheetUsesText').textContent.startsWith('This list keeps')]`), [true, false, true], 'the list says so');
+    await p.click('#go');
+    await listDone(p);
+    await p.until('filmState.episode.scenes[0].shots[2].startFrame', 'the frames on their shots');
+    same((await frames()).map(([id, end]) => [!!id, end]), [[true, null], [false, null], [true, null], [false, null]], 'the start frames');
+    same(p.kie.created.map(t => t.input.image_input.length).sort(), [1, 2], 'the references sent');
+    assert(p.kie.created.every(t => t.input.prompt.split('A film still').length === 2), 'a row was sent with the text of another shot');
+    same(await p.js('state.chars.length'), 1, 'no new character');
+
+    await openFilmTab(p);
+    same(await p.js(`document.querySelectorAll('${card(1)} .film-shot-with .sheet-thumb').length`), 1, 'the frame on the card of the shot');
+    await openFrames();
+    same((await lines())[0], ['Shot 1.1', 'has a start frame', false], 'a shot with a frame is not ticked');
+
+    // one shot in Scene Frames: a start and an end frame, of which only the start goes to the shot
+    const first = (await frames())[0][0];
+    p.asked.length = 0;
+    await p.click(`${card(1)} .film-frame-make`);
+    await p.until(`!$('imgWorkspace').hidden && !$('filmShotLine').hidden`, 'Scene Frames with the shot');
+    same([p.asked.length, p.asked[0]?.includes('paid twice') || false], [1, false], 'only the composer is asked about, which holds the frame from before');
+    same(await line(), [false, 'Goes to: shot 1.1, start frame', await shotId(0)], 'the line at the composer');
+    same(await p.js(`[state.mode, state.modelKey, chosenOf().aspect_ratio, state.refs.length, state.selectedSceneChars.size, $('endPrompt').value, $('prompt').value.startsWith('A film still'), $('prompt').value.endsWith(SHEET_STYLES.photo)]`),
+      ['scene', 'nb3', '16:9', 2, 0, '', true, true], 'the composer of one frame');
+    await p.shot('computer-film-frame');
+    await p.type('endPrompt', 'She stands up');
+    await p.click('#go');
+    await p.until('!imageRunning && state.hist.length === 4', 'the two pictures', 20000);
+    await p.until(`filmState.episode.scenes[0].shots[0].startFrame.blobId !== '${first}'`, 'the new frame on the shot');
+    const made = await p.js(`state.hist.slice(0, 2).map(h => [!!h.filmPic, !!h.startHistId, h.outputs[0].blobId])`);
+    same(made.map(([mark, end]) => [mark, end]), [[false, true], [true, false]], 'the end frame carries no mark');
+    same((await frames())[0], [made[1][2], null], 'the start frame, and no end frame');
+    same((await line())[0], false, 'the line stays for another try');
+
+    // what takes the line away
+    await p.click('#clearComposerBtn');
+    same(await line(), [true, 'Goes to: shot 1.1, start frame', ''], 'cleared composer');
+    await make(3);
+    await p.click('#filmShotClear');
+    same((await line()).filter((x, i) => i !== 1), [true, ''], 'the × of the line');
+    await make(3);
+    await p.click('[data-mode="simple"]');
+    same((await line()).filter((x, i) => i !== 1), [true, ''], 'another mode');
+    await make(3);
+    await p.js('loadHistoryIntoComposer(state.hist[0])');
+    same((await line()).filter((x, i) => i !== 1), [true, ''], '"Reuse settings"');
+    await make(3);
+    const before = await p.js(`(async () => { window.undoIt = await agentApply({ studio: 'image', modelKey: 'nb3', mode: 'scene', characters: [], options: {}, prompt: 'from the agent' }, async x => x); return $('filmShotLine').hidden; })()`);
+    same(before, true, 'an Apply of the agent');
+    await p.js('agentUndo(undoIt)');
+    same((await line()).filter((x, i) => i !== 1), [false, await shotId(2)], 'its Undo');
+
+    // the line is in the draft; of two variations the first is the frame
+    await p.reload();
+    await p.until('filmReady && state.dataRead', 'the data after a reload');
+    same((await line()).filter((x, i) => i !== 1), [false, await shotId(2)], 'the line after a reload');
+    await p.click('.studio-btn[data-studio="image"]');
+    await p.click('.var-seg-btn[data-var="2"]');
+    const count = await p.js('state.hist.length');
+    await p.click('#go');
+    await p.until(`!imageRunning && state.hist.length === ${count + 1} && state.hist[0].filmPicDone`, 'the frame from two variations', 20000);
+    same((await frames())[2][0], await p.js('state.hist[0].outputs[0].blobId'), 'the first of the two');
+
+    // the film is closed when the picture comes
+    await make(1);
+    p.kie.finish = false;
+    await p.click('#go');
+    await p.until('loadJobs().some(j => j.taskIds.length)', 'the frame at Kie');
+    p.asked.length = 0;
+    await make(1);
+    same([p.asked.length, p.asked[0]?.includes('paid again')], [1, true], 'the question about a frame that is being made');
+    const id = await p.js('filmState.film.id'), had = (await frames())[0][0];
+    await p.js(`filmOpen('')`);
+    p.kie.finish = true;
+    await p.until('!imageRunning && state.hist[0].filmPicDone', 'the picture to be placed', 20000);
+    await p.js(`filmOpen('${id}').then(filmRender)`);
+    await p.until(`filmState.episode?.scenes[0].shots[0].startFrame.blobId !== '${had}'`, 'the frame in the film that was closed');
+
+    // the shot is deleted while Kie makes its picture
+    await make(3);
+    p.kie.finish = false;
+    await p.click('#go');
+    await p.until('loadJobs().some(j => j.taskIds.length)', 'the last frame at Kie');
+    await p.js('filmState.episode.scenes[0].shots.splice(2, 1); filmTouch(filmState.episode)');
+    p.kie.finish = true;
+    await p.until(`testToasts.some(t => t.includes('The shot of a new picture is not in the film any more'))`, 'the word about the shot that is gone', 20000);
+
+    // on a phone
+    await openFilmTab(p);
+    await p.size(412, 915, true);
+    await openFrames();
+    assert(await p.js('document.documentElement.scrollWidth') <= 412, 'the list of frames is wider than a phone');
+    await make(1);
+    assert(await p.js('document.documentElement.scrollWidth') <= 412, 'the line at the composer is wider than a phone');
+    await p.shot('phone-film-frame');
   },
 
   // a film made by hand is there again, one episode does not write another, and two tabs do not overwrite each other

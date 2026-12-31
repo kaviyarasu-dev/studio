@@ -54,7 +54,10 @@ const sheetRow = id => sheet.rows.find(r => r.id === id);
 const sheetUsed = row => !!(row.name.trim() || row.notes.trim() || row.photos.length);
 const sheetUsedRows = () => sheet.rows.filter(sheetUsed);
 const sheetPoses = () => sheet.poses.filter(p => p.on);
-const sheetFirst = () => sheetPoses()[0];   // its picture sets the face
+// A row with `film` (31) is a picture for a film card, not a character: it has one picture of its own
+// (`poses`), its notes are the whole text of it, and its references are its photos.
+const sheetPosesOf = row => row.poses || sheetPoses();
+const sheetFirst = row => sheetPosesOf(row)[0];   // its picture sets the face
 const sheetSame = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 const sheetTag = (row, pose, tries) => `${sheet.id}/${row.id}/${pose.id}/${tries}`;
 const sheetFiles = () => [...sheet.rows.flatMap(r => r.photos), ...(sheet.settings ? [...sheet.settings.refs, ...subjectFiles(sheet.settings.subjects)] : [])];
@@ -87,7 +90,7 @@ const sheetPlan = (s, m) => ({
 });
 
 /* ---------- one row ---------- */
-const sheetChar = row => state.chars.find(c => c.id === row.charId) || (row.name.trim() && state.chars.find(c => sheetSame(c.name, row.name))) || null;
+const sheetChar = row => row.film ? null : state.chars.find(c => c.id === row.charId) || (row.name.trim() && state.chars.find(c => sheetSame(c.name, row.name))) || null;
 
 // what the character had before this list made pictures, and what was added in the row
 function sheetPhotos(row) {
@@ -98,10 +101,10 @@ function sheetPhotos(row) {
 }
 
 function sheetPrompt(row, pose, s, notes) {
-  return [notes && `Keep this character identical (${row.name.trim()}: ${notes}).`, pose.text.trim(), s.prompt].filter(Boolean).join(' ');
+  return [notes && (row.film ? notes : `Keep this character identical (${row.name.trim()}: ${notes}).`), pose.text.trim(), s.prompt].filter(Boolean).join(' ');
 }
 // the most the app writes in front of the text for every picture
-const sheetLongestText = () => Math.max(0, ...sheetUsedRows().flatMap(row => sheetPoses().map(pose => sheetPrompt(row, pose, { prompt: '' }, sheetNotes(row)).length + 1)));
+const sheetLongestText = () => Math.max(0, ...sheetUsedRows().flatMap(row => sheetPosesOf(row).map(pose => sheetPrompt(row, pose, { prompt: '' }, sheetNotes(row)).length + 1)));
 const sheetNotes = row => row.notes.trim() || (sheetChar(row) ? charNotes(sheetChar(row)) : '');
 
 /* ---------- how far every picture is ---------- */
@@ -146,12 +149,12 @@ function sheetMade(row, pose, look) {
 // The face comes from the first picture. Photos of the character show it too, so with photos only a
 // Front made here counts, and without a Front nothing has to wait.
 const sheetNeedsFirst = (row, pose) => {
-  const first = sheetFirst();
+  const first = sheetFirst(row);
   return !!first && pose.id !== first.id && (first.id === 'front' || !sheetPhotos(row).length);
 };
 function sheetFace(row, pose, look) {
-  const photos = sheetPhotos(row).length > 0;
-  for (const p of sheet.poses.slice(0, sheet.poses.indexOf(pose))) {
+  const photos = sheetPhotos(row).length > 0, all = row.poses || sheet.poses;
+  for (const p of all.slice(0, all.indexOf(pose))) {
     const made = (!photos || p.id === 'front') && sheetMade(row, p, look);
     if (made) return made;
   }
@@ -160,7 +163,7 @@ function sheetFace(row, pose, look) {
 
 // what a picture waits for: '' (it can be sent), 'good' (the user's yes to the first one) or 'first'
 function sheetWaits(row, pose, look) {
-  const first = sheetFirst();
+  const first = sheetFirst(row);
   if (!first || pose.id === first.id) return '';
   if (sheet.stopAfterFirst && !row.approved && !row.pics[pose.id]?.again) return 'good';
   if (!sheetNeedsFirst(row, pose)) return '';
@@ -183,16 +186,17 @@ function sheetRefTotal(row, pose, s, m, look) {
 }
 // for the options of the composer: the picture with the most references
 function sheetMostRefs() {
-  const s = sheetComposer(), m = getModel(), look = sheetLook(), poses = sheetPoses();
-  const totals = sheetUsedRows().flatMap(row => poses.map(pose => sheetRefTotal(row, pose, s, m, look)));
-  return totals.length ? Math.max(...totals) : s.refs.length + (poses.length > 1 ? 1 : 0);
+  const s = sheetComposer(), m = getModel(), look = sheetLook();
+  const totals = sheetUsedRows().flatMap(row => sheetPosesOf(row).map(pose => sheetRefTotal(row, pose, s, m, look)));
+  return totals.length ? Math.max(...totals) : s.refs.length + (sheetPoses().length > 1 ? 1 : 0);
 }
 
 // The pictures one press makes: first those that set a face, then the others.
 function sheetTodo(look = sheetLook()) {
-  const first = sheetFirst(), out = [];
+  const out = [];
   for (const row of sheetUsedRows()) {
-    for (const pose of sheetPoses()) {
+    const first = sheetFirst(row);
+    for (const pose of sheetPosesOf(row)) {
       if (sheetPic(row, pose, look).state !== 'todo') continue;
       const waits = sheetWaits(row, pose, look);
       if (waits === 'good') continue;
@@ -200,7 +204,7 @@ function sheetTodo(look = sheetLook()) {
       out.push({ row, pose, key: `${row.id}/${pose.id}` });
     }
   }
-  return out.sort((a, b) => (a.pose !== first) - (b.pose !== first));
+  return out.sort((a, b) => (a.pose !== sheetFirst(a.row)) - (b.pose !== sheetFirst(b.row)));
 }
 
 /* ---------- checks before anything is sent ---------- */
@@ -210,12 +214,12 @@ function sheetWarnings(only = '') {
   if (!m) return ['The model of this list is not in the app any more. Press "Use what is in the composer now".'];
   if (!s.customId && (m.noPrompt || promptFamily(m, 'image') === 'utility')) return [`${m.name} only changes an existing picture. Choose another model to make characters.`];
   try { parseExtra(s.extraJson); } catch (e) { return ['Extra input JSON: ' + e.message]; }
-  const rows = sheetUsedRows(), poses = sheetPoses(), look = sheetLook();
+  const rows = sheetUsedRows(), look = sheetLook();
   if (!rows.length) return [];
-  if (!poses.length) return ['Tick at least one picture to make.'];
-  const wordless = poses.find(p => !p.text.trim());
+  if (rows.some(row => !sheetPosesOf(row).length)) return ['Tick at least one picture to make.'];
+  const wordless = rows.flatMap(row => row.film ? [] : sheetPosesOf(row)).find(p => !p.text.trim());
   if (wordless) return [`Write what the picture "${wordless.name}" shows.`];
-  if (!sheetTakesRefs(m, s) && poses.length > 1) return [`${m.name} takes no reference pictures, so it cannot keep a face. Tick only one picture, or choose another model.`];
+  if (!sheetTakesRefs(m, s) && rows.some(row => sheetPosesOf(row).length > 1)) return [`${m.name} takes no reference pictures, so it cannot keep a face. Tick only one picture, or choose another model.`];
 
   const out = [], notes = new Set();
   if (sheetTakesOne(m, s) && s.refs.length) notes.add(`Note: ${m.name} takes one reference picture. A character's own photo or first picture is used, and the shared one only where there is none.`);
@@ -224,9 +228,11 @@ function sheetWarnings(only = '') {
     const name = row.name.trim(), ch = sheetChar(row);
     if (!name) { out.push('A character in the list has no name.'); continue; }
     if (rows.some(r => r !== row && sheetSame(r.name, name))) { out.push(`${name} is in the list twice.`); continue; }
-    if (state.chars.some(c => c !== ch && sheetSame(c.name, name))) { out.push(`Another saved character is called ${name} too.`); continue; }
+    if (!row.film && state.chars.some(c => c !== ch && sheetSame(c.name, name))) { out.push(`Another saved character is called ${name} too.`); continue; }
+    if (row.film && !row.notes.trim()) { out.push(`${name}: write what its picture shows.`); continue; }
+    if (row.film && row.photos.length && !sheetTakesRefs(m, s)) { out.push(`${name}: ${m.name} takes no reference pictures, so it cannot keep it the same. Choose another model.`); continue; }
     if (!sheetNotes(row) && !sheetPhotos(row).length) { out.push(`${name}: write how they look, or add a photo.`); continue; }
-    for (const pose of poses) {
+    for (const pose of sheetPosesOf(row)) {
       if (only ? only !== `${row.id}/${pose.id}` : sheetPic(row, pose, look).state !== 'todo') continue;
       const warns = imageWarnings(m, { chosen: s.chosen, prompt: sheetPrompt(row, pose, s, sheetNotes(row)), refTotal: sheetRefTotal(row, pose, s, m, look), customId: s.customId, subjects: s.subjects });
       warns.filter(w => w.startsWith('Note:')).forEach(w => notes.add(w));
@@ -242,7 +248,7 @@ function sheetWarnings(only = '') {
 function sheetPreview() {
   const s = sheetSettings(), m = sheetModel(s), look = sheetLook();
   if (!m) throw new Error('The model of this list is not in the app any more.');
-  const [row] = sheetUsedRows(), next = sheetTodo(look)[0] || (row && sheetFirst() && { row, pose: sheetFirst() });
+  const [row] = sheetUsedRows(), next = sheetTodo(look)[0] || (row && sheetFirst(row) && { row, pose: sheetFirst(row) });
   if (!next) throw new Error('Add a character first.');
   return buildImageRequest(m, {
     ...sheetPlan(s, m), prompt: sheetPrompt(next.row, next.pose, s, sheetNotes(next.row)),
@@ -267,6 +273,7 @@ function sheetPrice(todo, s, m, look) {
 
 /* ---------- characters ---------- */
 async function sheetSaveChar(row) {
+  if (row.film) return void (row.said = row.notes.trim());   // not a character: its text is kept as it was at the press
   const name = row.name.trim(), notes = row.notes.trim();
   let ch = sheetChar(row);
   if (!ch) {
@@ -306,6 +313,13 @@ function sheetPlaceRef(ch, ref) {
 async function sheetUse(row, pose, pick) {
   const look = sheetLook(), tag = sheetTag(row, pose, row.pics[pose.id].tries);
   const entry = look.made.get(tag), o = entry?.outputs[pick], ch = sheetChar(row);
+  if (row.film) {
+    if (!o || !entry.filmPic) return;
+    row.pics[pose.id].pick = pick;
+    sheetSave();
+    await filmPutPicture(entry, pick);
+    return sheetPaint();
+  }
   if (!o || !ch) return;
   sheetPlaceRef(ch, { blobId: o.blobId, remoteUrl: o.url, uploadedAt: entry.createdAt, name: 'char-gen.png', sheet: tag });
   row.pics[pose.id].pick = pick;
@@ -387,7 +401,7 @@ async function sheetRun(only = '') {
 
 const sheetIdleJobs = () => [...sheetLook().jobs.values()].filter(j => (j.taskIds.length || j.ready.length) && !activeJobs.has(j.id));
 
-const sheetWaitsForGood = look => sheetUsedRows().some(row => sheetFirst() && sheetPic(row, sheetFirst(), look).state === 'done' && sheetPoses().some(pose => sheetPic(row, pose, look).state === 'todo' && sheetWaits(row, pose, look) === 'good'));
+const sheetWaitsForGood = look => sheetUsedRows().some(row => sheetFirst(row) && sheetPic(row, sheetFirst(row), look).state === 'done' && sheetPosesOf(row).some(pose => sheetPic(row, pose, look).state === 'todo' && sheetWaits(row, pose, look) === 'good'));
 
 function sheetNothingToDo() {
   if (!sheetUsedRows().length) return 'Add a character first: type one, paste a list, or take them from a story.';
@@ -425,8 +439,8 @@ async function sheetWork(run, only) {
 
 function sheetNext(run, look) {
   for (const key of run.scope) {
-    const [rowId, poseId] = key.split('/'), row = sheetRow(rowId), pose = sheetPoses().find(p => p.id === poseId);
-    if (!row || !pose || !state.chars.some(c => c.id === row.charId)) continue;   // removed meanwhile
+    const [rowId, poseId] = key.split('/'), row = sheetRow(rowId), pose = row && sheetPosesOf(row).find(p => p.id === poseId);
+    if (!pose || !row.film && !state.chars.some(c => c.id === row.charId)) continue;   // removed meanwhile
     if (sheetPic(row, pose, look).state === 'todo' && !sheetWaits(row, pose, look)) return { row, pose, key };
   }
   return null;
@@ -441,11 +455,11 @@ async function sheetSend(run, { row, pose, key }, look) {
   try {
     face = sheetTakesRefs(m, s) ? sheetFace(row, pose, look) : null;
     const own = sheetTakesRefs(m, s) ? [...sheetPhotos(row), ...(face ? [face] : [])] : [];
-    const files = await prepareImageFiles(plan, (sheetTakesOne(m, s) ? own.slice(0, 1) : own).map(ref => ({ ref, onPersist: () => dbPut('characters', ch) })));
+    const files = await prepareImageFiles(plan, (sheetTakesOne(m, s) ? own.slice(0, 1) : own).map(ref => ({ ref, onPersist: ch ? () => dbPut('characters', ch) : null })));
     if (run.stop) return;
     if (sheetRow(row.id) !== row || sheetPic(row, pose, sheetLook()).state !== 'todo') return;   // changed while the files were uploading
     const urls = [...files.urls, ...run.shared.urls].slice(0, sheetTakesOne(m, s) ? 1 : undefined);
-    prompt = sheetPrompt(ch, pose, s, charNotes(ch));   // as saved at the press, not as it is being typed now
+    prompt = sheetPrompt(ch || row, pose, s, ch ? charNotes(ch) : row.said || row.notes.trim());   // as saved at the press, not as it is being typed now
     const warning = imageWarnings(m, { chosen: s.chosen, prompt, refTotal: urls.length, customId: s.customId, subjects: s.subjects }).find(w => !w.startsWith('Note:'));
     if (warning) throw new Error(warning);
     options = resolveImage(m, s.chosen, urls.length).shown;
@@ -461,7 +475,7 @@ async function sheetSend(run, { row, pose, key }, look) {
   const before = row.pics[pose.id], tries = (before?.tries || 0) + 1, tag = sheetTag(row, pose, tries);
   let answered;
   const taken = new Promise(resolve => { answered = resolve; });
-  const job = imageJob({ ...plan, options, charId: ch.id, sheet: tag }, prompt, payload.model, s.variations);
+  const job = imageJob({ ...plan, options, charId: ch?.id || '', sheet: tag, filmPic: row.film && { ...row.film, tag } }, prompt, payload.model, s.variations);
   let marked = false;
   const work = runJob(job, {
     body: payload, count: s.variations, strict: true, stopped: () => run.stop, onSent: answered,
@@ -489,7 +503,7 @@ function sheetMarkAgain(key) {
   const [rowId, poseId] = key.split('/'), row = sheetRow(rowId);
   if (!row) return;
   (row.pics[poseId] ||= {}).again = true;
-  if (sheetFirst()?.id === poseId) row.approved = false;   // a new face needs a new yes
+  if (sheetFirst(row)?.id === poseId) row.approved = false;   // a new face needs a new yes
   sheetSave();
 }
 
@@ -518,8 +532,8 @@ function sheetUnsent() {
   if (!sheetRunner || sheetRunner.stop) return false;
   const look = sheetLook();
   return !sheetRunner.scope || [...look.jobs.values()].some(j => j.sending && activeJobs.has(j.id)) || [...sheetRunner.scope].some(key => {
-    const [rowId, poseId] = key.split('/'), row = sheetRow(rowId), pose = sheetPoses().find(p => p.id === poseId);
-    return row && pose && sheetPic(row, pose, look).state === 'todo';
+    const [rowId, poseId] = key.split('/'), row = sheetRow(rowId), pose = row && sheetPosesOf(row).find(p => p.id === poseId);
+    return pose && sheetPic(row, pose, look).state === 'todo';
   });
 }
 
@@ -528,7 +542,7 @@ const sheetCount = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function sheetReport(run) {
   const look = sheetLook(), n = { done: 0, failed: 0, unknown: 0, todo: 0, waiting: 0, idle: 0 };
   for (const key of run.scope) {
-    const [rowId, poseId] = key.split('/'), row = sheetRow(rowId), pose = sheet.poses.find(p => p.id === poseId);
+    const [rowId, poseId] = key.split('/'), row = sheetRow(rowId), pose = (row?.poses || sheet.poses).find(p => p.id === poseId);
     if (row && pose) n[sheetPic(row, pose, look).state]++;
   }
   const parts = [`${sheetCount(n.done, 'picture')} made`];
@@ -547,8 +561,8 @@ function sheetForAgent() {
     started_with: started ? { model_key: started.modelKey, prompt: started.prompt } : undefined,
     pictures_of_each: sheetPoses().map(p => p.name), stop_after_first_picture: sheet.stopAfterFirst,
     characters: sheetUsedRows().map(row => ({
-      name: row.name, notes: sheetNotes(row), own_photos: sheetPhotos(row).length,
-      pictures: Object.fromEntries(sheetPoses().map(p => [p.name, sheetPic(row, p, look).state]))
+      name: row.name, notes: sheetNotes(row), own_photos: sheetPhotos(row).length, for_a_film_card: row.film ? true : undefined,
+      pictures: Object.fromEntries(sheetPosesOf(row).map(p => [p.name, sheetPic(row, p, look).state]))
     }))
   };
 }
